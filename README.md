@@ -27,6 +27,12 @@ Only FAQ entries with `approved: true` are eligible for filling.
 | `JOB_AGENT_OLLAMA_MODEL` | Model name, default `qwen2.5:7b`. |
 | `JOB_AGENT_ALLOW_REMOTE_OLLAMA` | Set to `1` only to explicitly allow a non-loopback endpoint. |
 
+For semantic matching, install Ollama, start `ollama serve` if needed and run
+`ollama pull qwen2.5:7b` (or pull the configured model). Only eligible fields
+without an exact bilingual match are sent to Ollama. The request contains
+bounded field metadata and schema keys, not candidate answers or CV content.
+Provider errors leave those fields unresolved; exact matches still work.
+
 ## Inspect and fill
 
 On NixOS, use system Chromium or run `nix shell nixpkgs#chromium` and set

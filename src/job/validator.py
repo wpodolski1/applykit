@@ -7,7 +7,7 @@ from pathlib import Path
 from .browser import origin_or_none
 from .config import ConfigError, LoadedProfile
 from .extractor import Field
-from .mapper import normalized
+from .mapper import deterministic, normalized
 from .schemas import (
     Candidate,
     Kind,
@@ -65,6 +65,14 @@ CHOICE_ALIASES = {
     "poland": {"polska"},
 }
 NUMBER = re.compile(r"-?\d+(?:\.\d+)?", re.ASCII)
+DIRECT_CONTACT = frozenset(
+    {
+        ProfileKey.FIRST_NAME,
+        ProfileKey.LAST_NAME,
+        ProfileKey.EMAIL,
+        ProfileKey.PHONE,
+    }
+)
 
 
 def collect_proposals(
@@ -180,13 +188,19 @@ def validate(
             raise Rejected("No explicitly approved CV", Status.REVIEW)
         return Action(field, Operation.UPLOAD, path)
     if proposal is None:
-        raise Rejected("No deterministic match", Status.UNRESOLVED)
+        raise Rejected("No approved mapping", Status.UNRESOLVED)
     if proposal.field_id != field.metadata.id:
         raise Rejected("Unknown or stale field mapping")
     key = proposal.profile_key
     faq = key.startswith("faq.") and _faq_matches(profile.candidate, field, key)
     if key not in ProfileKey._value2member_map_ and not faq:
         raise Rejected("Profile key is not approved for this field")
+    if key in DIRECT_CONTACT and kind not in {Kind.EMAIL, Kind.TEL}:
+        exact = deterministic(field.metadata, profile.candidate)
+        if not exact or exact.profile_key != key:
+            raise Rejected(
+                "Contact data requires an explicit matching field", Status.REVIEW
+            )
     if proposal.review_required:
         raise Rejected("Mapping requires manual review", Status.REVIEW)
     value = resolve_value(profile.candidate, key)

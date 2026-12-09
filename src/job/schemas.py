@@ -174,10 +174,20 @@ class FieldMetadata(StrictModel):
 
 
 class MappingProposal(StrictModel):
-    field_id: str
-    profile_key: str
-    option_ids: tuple[str, ...] = ()
+    field_id: Annotated[str, Field(min_length=1, max_length=80)]
+    profile_key: Annotated[str, Field(min_length=1, max_length=80)]
+    option_ids: Annotated[
+        tuple[Annotated[str, Field(min_length=1, max_length=80)], ...],
+        Field(strict=False, max_length=40),
+    ] = ()
     review_required: bool = True
+
+
+MAX_SEMANTIC_FIELDS = 12
+
+
+class MappingBatch(StrictModel):
+    mappings: Annotated[list[MappingProposal], Field(max_length=MAX_SEMANTIC_FIELDS)]
 
 
 class Status(StrEnum):

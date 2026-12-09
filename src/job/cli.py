@@ -1,11 +1,13 @@
 import argparse
 import sys
+from functools import partial
 from pathlib import Path
 
 from playwright.sync_api import Error
 
 from .browser import keep_open_for_review, open_application
 from .config import ConfigError, Settings, http_origin, load_profile
+from .ollama_mapping import suggest
 from .pipeline import print_report, run_form
 
 
@@ -54,6 +56,7 @@ def main(argv: list[str] | None = None) -> int:
                     initial_origin,
                     dry=args.dry_run,
                     approve=approve_origin,
+                    semantic=partial(suggest, settings),
                 )
             )
             if not args.dry_run:

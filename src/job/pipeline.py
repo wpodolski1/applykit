@@ -10,8 +10,22 @@ from .config import LoadedProfile
 from .executor import execute
 from .extractor import extract
 from .mapper import deterministic
-from .schemas import Candidate, FieldMetadata, FieldResult, Status
-from .validator import Rejected, required_origins, validate
+from .ollama_mapping import MappingUnavailable, SemanticMapper
+from .schemas import (
+    MAX_SEMANTIC_FIELDS,
+    Candidate,
+    FieldMetadata,
+    FieldResult,
+    Kind,
+    Status,
+)
+from .validator import (
+    Rejected,
+    collect_proposals,
+    eligibility,
+    required_origins,
+    validate,
+)
 
 
 def display_label(field: FieldMetadata, candidate: Candidate) -> str:
@@ -39,6 +53,7 @@ def run_form(
     *,
     dry: bool,
     approve: Callable[[str], bool] | None = None,
+    semantic: SemanticMapper | None = None,
 ) -> list[FieldResult]:
     if has_application_barrier(page):
         return [
@@ -52,16 +67,63 @@ def run_form(
     snapshot = extract(page)
     candidate = profile.candidate
     results: list[FieldResult] = []
+    proposals = {
+        field.metadata.id: proposal
+        for field in snapshot.fields
+        if (proposal := deterministic(field.metadata, candidate)) is not None
+    }
+    duplicates: set[str] = set()
+    if semantic:
+        candidates: list[FieldMetadata] = []
+        for field in snapshot.fields:
+            meta = field.metadata
+            if meta.id in proposals or meta.kind in {Kind.FILE, Kind.CHECKBOX}:
+                continue
+            try:
+                eligibility(field)
+                required_origins(field)
+            except Rejected:
+                continue
+            candidates.append(meta)
+            if len(candidates) == MAX_SEMANTIC_FIELDS:
+                break
+        if candidates:
+            try:
+                mapped, duplicates, unknown = collect_proposals(
+                    semantic(candidates, candidate), {meta.id for meta in candidates}
+                )
+                proposals.update(mapped)
+                if unknown:
+                    results.append(
+                        FieldResult(
+                            field_id="model-ids",
+                            label="Semantic mapping",
+                            status=Status.FAILED,
+                            reason="Model proposed out-of-scope field IDs",
+                        )
+                    )
+            except MappingUnavailable as error:
+                results.append(
+                    FieldResult(
+                        field_id="model",
+                        label="Semantic mapping",
+                        status=Status.UNRESOLVED,
+                        reason=str(error),
+                    )
+                )
     approved = {initial_origin}
     denied: set[str] = set()
     guard = nullcontext([]) if dry else block_automatic_navigation(page.context)
     with guard as attempts:
         for field in snapshot.fields:
             meta = field.metadata
-            proposal = deterministic(meta, candidate)
-            safe_key = proposal.profile_key if proposal else None
+            proposal = proposals.get(meta.id)
+            safe_key = None
             try:
+                if meta.id in duplicates:
+                    raise Rejected("Model returned conflicting mappings for the field")
                 action = validate(field, proposal, profile)
+                safe_key = action.profile_key
                 needed = required_origins(field)
                 if not dry and approve:
                     for origin in sorted(needed - approved - denied):

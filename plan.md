@@ -177,6 +177,9 @@ pipeline under `--dry-run` performs zero writes/uploads.
 
 ### P4 — Local semantic mapping
 
+**Status:** Implemented — LangChain/Ollama maps only eligible unresolved fields,
+with bounded structured output checked by the existing Python validator.
+
 **Depends on:** P3.
 **Primary files:** `src/job/{mapper,config,pipeline}.py`, `tests/test_mapper.py`,
 `tests/test_validator.py`.
