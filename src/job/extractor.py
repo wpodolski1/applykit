@@ -1,6 +1,6 @@
 import unicodedata
 from dataclasses import dataclass
-from typing import NotRequired, TypedDict, cast
+from typing import Literal, TypedDict, cast
 from uuid import uuid4
 
 from playwright.sync_api import ElementHandle, Error, Frame, Page
@@ -42,7 +42,29 @@ el => {
     const kind = role === 'combobox' ? 'combobox' : role ? 'unsupported' :
         el.tagName === 'TEXTAREA' ? 'textarea' : el.tagName === 'SELECT' ?
         (el.multiple ? 'multi-select' : 'select') : el.tagName === 'INPUT' ? el.type : 'unsupported';
-    const options = kind === 'radio' ? radios : el.options || [];
+    let widget = null;
+    let options = kind === 'radio' ? radios : el.options || [];
+    if (kind === 'combobox') {
+        const id = (el.getAttribute('aria-controls') || '').trim();
+        const list = id && !/\s/.test(id) ? document.getElementById(id) : null;
+        const mode = el.tagName === 'BUTTON' && el.type === 'button' ? 'button' :
+            el.tagName === 'INPUT' && ['text', 'search'].includes(el.type) &&
+            el.getAttribute('aria-autocomplete') === 'list' ? 'search' : null;
+        if (mode && list?.getAttribute('role') === 'listbox' &&
+            document.querySelectorAll(`#${CSS.escape(id)}`).length === 1 &&
+            Array.from(document.querySelectorAll('[role=combobox][aria-controls]'))
+                .filter(node => node.getAttribute('aria-controls').trim() === id).length === 1 &&
+            (!list.closest('form') || list.closest('form') === form) &&
+            !list.closest('button,a[href],label,[contenteditable=true]')) {
+            const multiple = list.getAttribute('aria-multiselectable') === 'true';
+            const expanded = el.getAttribute('aria-expanded');
+            if ((mode === 'button' || !multiple) && ['true', 'false'].includes(expanded)) {
+                widget = {mode, listbox: id, multiple, open: expanded === 'true' && shown(list)};
+                options = Array.from(list.querySelectorAll('[role=option]'))
+                    .filter(node => node.closest('[role=listbox]') === list);
+            }
+        }
+    }
     const alternates = form ? Array.from(document.querySelectorAll('button[formaction],input[formaction]'))
         .filter(node => node.form === form && ['submit', 'image'].includes(node.type))
         .slice(0, 41).map(node => node.formAction) : [];
@@ -52,15 +74,20 @@ el => {
         connected: el.isConnected, primary: !radio || radios[0] === el,
         label: (radio ? legend : '') || name(el), context: cap(`${legend} ${description}`),
         nativeLabel: nativeName(el),
-        name: el.getAttribute('name'), effectiveOrigin: self.origin,
+        name: el.getAttribute('name'), elementId: el.id, effectiveOrigin: self.origin,
         placeholder: cap(el.getAttribute('placeholder')),
         kind, required: radios.some(node => node.required) || el.getAttribute('aria-required') === 'true',
         disabled: el.matches(':disabled,[aria-disabled=true],[readonly]'), visible: shown(el),
-        destination: form?.action || null, alternates,
+        destination: form?.action || null, alternates, widget,
         options: Array.from(options).slice(0, 41).map(node => ({
-            label: radio ? name(node) : cap(node.label),
-            disabled: node.matches(':disabled,[aria-disabled=true]') || (radio && !shown(node)),
-            value: node.value
+            label: radio ? name(node) : widget ? cap(node.getAttribute('aria-label') || node.innerText) : cap(node.label),
+            disabled: node.matches(':disabled,[aria-disabled=true]') || (radio && !shown(node)) ||
+                (!!widget && (!node.id || document.querySelectorAll(`#${CSS.escape(node.id)}`).length !== 1 ||
+                    !node.matches('div,li,span,button[type=button]') ||
+                    !!node.closest('a[href],label,[contenteditable=true],button:not([type=button])') ||
+                    !!node.querySelector('a,button,input,select,textarea,[contenteditable]') ||
+                    !['true', 'false'].includes(node.getAttribute('aria-selected')))),
+            value: widget ? node.id : node.value
         }))
     };
 }
@@ -82,6 +109,13 @@ class RawOption(TypedDict):
     value: str
 
 
+class Widget(TypedDict):
+    mode: Literal["button", "search"]
+    listbox: str
+    multiple: bool
+    open: bool
+
+
 class Descriptor(TypedDict):
     connected: bool
     primary: bool
@@ -89,6 +123,7 @@ class Descriptor(TypedDict):
     context: str
     nativeLabel: str
     name: str | None
+    elementId: str
     effectiveOrigin: str
     placeholder: str
     kind: str
@@ -98,16 +133,23 @@ class Descriptor(TypedDict):
     destination: str | None
     alternates: list[str]
     options: list[RawOption]
-    widget: NotRequired[object]
+    widget: Widget | None
 
 
 @dataclass(frozen=True)
 class Field:
     metadata: FieldMetadata
     control: ElementHandle
+    frame: Frame
     top_origin: str | None
     frame_origin: str | None
     descriptor: Descriptor
+
+    @property
+    def identity(self) -> tuple[Frame, str, Kind]:
+        data = self.descriptor
+        name = data["elementId"] or data["name"] or self.metadata.label
+        return (self.frame, name, self.metadata.kind)
 
 
 @dataclass(frozen=True)
@@ -127,6 +169,17 @@ def clean_text(value: str) -> str:
 
 def describe(control: ElementHandle) -> Descriptor:
     return cast(Descriptor, control.evaluate(DESCRIBE))
+
+
+def describe_options(field_id: str, data: Descriptor) -> tuple[Option, ...]:
+    return tuple(
+        Option(
+            id=f"{field_id}:{i}",
+            label=clean_text(option["label"]),
+            disabled=option["disabled"],
+        )
+        for i, option in enumerate(data["options"][:MAX_OPTIONS])
+    )
 
 
 def _controls(page_or_frame: Frame) -> list[ElementHandle]:
@@ -168,14 +221,7 @@ def extract(page: Page) -> Snapshot:
                 if len(data["options"]) > MAX_OPTIONS:
                     kind = Kind.UNSUPPORTED
                 field_id = f"{prefix}:{len(fields) + 1}"
-                options = tuple(
-                    Option(
-                        id=f"{field_id}:{i}",
-                        label=clean_text(option["label"]),
-                        disabled=option["disabled"],
-                    )
-                    for i, option in enumerate(data["options"][:MAX_OPTIONS])
-                )
+                options = describe_options(field_id, data)
                 metadata = FieldMetadata(
                     id=field_id,
                     label=clean_text(data["label"]),
@@ -185,7 +231,7 @@ def extract(page: Page) -> Snapshot:
                     required=data["required"],
                     options=options,
                 )
-                fields.append(Field(metadata, control, top, origin, data))
+                fields.append(Field(metadata, control, frame, top, origin, data))
         except Error:
             # Frames may disappear or navigate while metadata is being read.
             limited = True

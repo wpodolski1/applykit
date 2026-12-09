@@ -201,6 +201,9 @@ contains no fictional candidate secrets. Live Ollama tests are opt-in only.
 
 ### P5 — Bounded custom widgets and dynamic fields
 
+**Status:** Implemented — bounded ARIA select/autocomplete handling, live
+option verification and one guarded refresh/remap pass.
+
 **Depends on:** P4.
 **Primary files:** `src/job/{extractor,executor,pipeline}.py`,
 `tests/fixtures/`, `tests/test_executor.py`, `tests/test_pipeline.py`.

@@ -24,13 +24,20 @@ class Operation(StrEnum):
     SELECT = "select"
     CHECK = "check"
     UPLOAD = "upload"
+    COMBOBOX = "combobox"
+
+
+@dataclass(frozen=True)
+class WidgetSelection:
+    value: str | tuple[str, ...]
+    indices: tuple[int, ...] | None
 
 
 @dataclass(frozen=True)
 class Action:
     field: Field
     operation: Operation
-    value: str | tuple[int, ...] | bool | Path
+    value: str | tuple[int, ...] | bool | Path | WidgetSelection
     profile_key: str | None = None
 
 
@@ -94,8 +101,12 @@ def collect_proposals(
 
 def eligibility(field: Field) -> None:
     meta, data = field.metadata, field.descriptor
-    if meta.kind in {Kind.UNSUPPORTED, Kind.COMBOBOX}:
-        raise Rejected("Control is not supported by this pass", Status.UNSUPPORTED)
+    if meta.kind == Kind.UNSUPPORTED or (
+        meta.kind == Kind.COMBOBOX and not data["widget"]
+    ):
+        raise Rejected(
+            "Control is outside the supported widget subset", Status.UNSUPPORTED
+        )
     if not meta.label or data["disabled"]:
         raise Rejected("Control is unlabelled, disabled or read-only", Status.REVIEW)
     text = " ".join(
@@ -138,7 +149,11 @@ def choice_indices(
     values = (value,) if isinstance(value, str) else value
     if not isinstance(values, tuple) or not values:
         raise Rejected("Profile value is incompatible with choice control")
-    if len(values) != 1 and field.metadata.kind != Kind.MULTI_SELECT:
+    widget = field.descriptor["widget"]
+    multiple = field.metadata.kind == Kind.MULTI_SELECT or (
+        widget is not None and widget["multiple"]
+    )
+    if len(values) != 1 and not multiple:
         raise Rejected("More than one profile choice is available", Status.REVIEW)
     options = field.metadata.options
     indices = []
@@ -206,6 +221,27 @@ def validate(
     value = resolve_value(profile.candidate, key)
     if value is None:
         raise Rejected("Profile value unavailable", Status.UNRESOLVED)
+    if kind == Kind.COMBOBOX:
+        widget = field.descriptor["widget"]
+        if not widget or isinstance(value, bool):
+            raise Rejected("Profile value is incompatible with the combobox")
+        if widget["mode"] == "search":
+            if (
+                not isinstance(value, str)
+                or "\n" in value
+                or "\r" in value
+                or proposal.option_ids
+            ):
+                raise Rejected(
+                    "Autocomplete requires one local search value and no preselected option"
+                )
+            return Action(field, Operation.COMBOBOX, WidgetSelection(value, None), key)
+        if not field.metadata.options:
+            raise Rejected(
+                "Dropdown options are not available without interaction", Status.REVIEW
+            )
+        indices = choice_indices(field, value, proposal.option_ids)
+        return Action(field, Operation.COMBOBOX, WidgetSelection(value, indices), key)
     if kind in {Kind.SELECT, Kind.MULTI_SELECT, Kind.RADIO}:
         indices = choice_indices(field, value, proposal.option_ids)
         return Action(

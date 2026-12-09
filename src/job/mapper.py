@@ -46,7 +46,7 @@ KEY_BY_LABEL = {
 
 
 def deterministic(field: FieldMetadata, profile: Candidate) -> MappingProposal | None:
-    if field.kind in {Kind.FILE, Kind.UNSUPPORTED, Kind.COMBOBOX} or not field.label:
+    if field.kind in {Kind.FILE, Kind.UNSUPPORTED} or not field.label:
         return None
     label = normalized(field.label)
     candidates = [

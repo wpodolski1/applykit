@@ -137,3 +137,99 @@ def test_native_submit_navigation_cannot_send_application(
         assert sent == []
     finally:
         page.context.unroute(submitted, receipt)
+
+
+def test_custom_choices_are_committed_and_refresh_is_bounded(
+    page, fixture_url, approved_profile
+):
+    results = run_form(page, approved_profile, http_origin(fixture_url), dry=False)
+    by_label = {result.label: result for result in results}
+    for selector in ("#employment", "#custom-remote", "#custom-hybrid", "#krakow"):
+        assert page.locator(selector).get_attribute("aria-selected") == "true"
+    assert page.locator("#custom-onsite").get_attribute("aria-selected") == "false"
+    assert page.locator("#city-combo").input_value() == "Kraków"
+    assert page.locator("#available").input_value() == "Immediately"
+    assert page.locator("#notice").input_value() == ""
+    for label in ("Rodzaj umowy", "Work arrangement", "Miasto", "Availability"):
+        assert by_label[label].status == Status.VERIFIED
+    assert (
+        by_label["Notice period"].reason
+        == "The control changed after the refresh limit"
+    )
+    assert by_label["Unsupported control"].status == Status.UNSUPPORTED
+    assert page.evaluate("window.cvChanges") == 1
+    assert page.evaluate("window.submissions") == 0
+
+
+@pytest.mark.parametrize(
+    "change, reason",
+    [
+        (
+            "document.querySelector('#employment').textContent = 'Other contract'",
+            "Dropdown options changed after inspection",
+        ),
+        (
+            "el.setAttribute('aria-controls', 'unrelated')",
+            "Combobox binding or destination changed",
+        ),
+    ],
+)
+def test_stale_options_and_unrelated_listboxes_are_not_clicked(
+    page, fixture_url, approved_profile, change, reason
+):
+    page.locator("form").evaluate("""form => form.insertAdjacentHTML('beforeend',
+        '<div id="unrelated" role="listbox"><div id="foreign" role="option" aria-selected="false">Employment contract</div></div>')""")
+    page.locator("#contract-combo").evaluate(
+        f"el => el.addEventListener('click', () => {{ {change}; }})"
+    )
+    results = run_form(page, approved_profile, http_origin(fixture_url), dry=False)
+    contract = next(result for result in results if result.label == "Rodzaj umowy")
+    assert contract.reason == reason
+    assert page.locator("#employment").get_attribute("aria-selected") == "false"
+    assert page.locator("#foreign").get_attribute("aria-selected") == "false"
+    assert page.locator("#available").count() == 0
+
+
+def test_search_text_without_selected_option_is_not_verified(
+    page, fixture_url, approved_profile
+):
+    page.locator("#city-options").evaluate(
+        "list => list.addEventListener('click', event => event.stopImmediatePropagation(), true)"
+    )
+    results = run_form(page, approved_profile, http_origin(fixture_url), dry=False)
+    city = next(result for result in results if result.label == "Miasto")
+    assert page.locator("#city-combo").input_value() == "Kraków"
+    assert page.locator("#krakow").get_attribute("aria-selected") == "false"
+    assert city.status == Status.UNVERIFIED
+
+
+def test_dynamic_redirect_stops_before_writing_other_origin(
+    page, fixture_url, approved_profile
+):
+    other = fixture_url.replace("127.0.0.1", "localhost")
+    page.locator("#employment").evaluate(
+        "(option, url) => option.addEventListener('click', () => location.assign(url))",
+        other,
+    )
+    with page.expect_event(
+        "requestfailed", predicate=lambda request: request.url == other
+    ):
+        results = run_form(page, approved_profile, http_origin(fixture_url), dry=False)
+    assert any(
+        result.reason == "Navigation blocked during automation" for result in results
+    )
+    assert not any(
+        result.label == "Availability" and result.status == Status.VERIFIED
+        for result in results
+    )
+
+
+def test_visible_challenge_prevents_automation(page, fixture_url, approved_profile):
+    page.locator("form").evaluate(
+        "form => form.insertAdjacentHTML('beforeend', '<input type=password aria-label=Password>')"
+    )
+    results = run_form(page, approved_profile, http_origin(fixture_url), dry=False)
+    assert results[0].status == Status.REVIEW
+    assert "challenge" in results[0].reason
+    assert page.locator("#first").input_value() == ""
+    assert page.evaluate("window.cvChanges") == 0

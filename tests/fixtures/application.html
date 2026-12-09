@@ -18,10 +18,19 @@
   <label><input type="checkbox" name="consent" required> Zgoda na przetwarzanie danych osobowych</label>
   <label>CV <input type="file" name="cv" accept="application/pdf"></label>
   <span id="custom-label">Rodzaj umowy</span>
-  <button type="button" role="combobox" aria-labelledby="custom-label" aria-controls="contracts" aria-expanded="false">Choose</button>
+  <button id="contract-combo" type="button" role="combobox" aria-labelledby="custom-label" aria-controls="contracts" aria-expanded="false">Choose</button>
   <div id="contracts" role="listbox" hidden>
     <div role="option" id="employment" aria-selected="false">Employment contract</div>
   </div>
+  <button id="arrangement-combo" type="button" role="combobox" aria-label="Work arrangement" aria-controls="custom-arrangements" aria-expanded="false">Choose</button>
+  <div id="custom-arrangements" role="listbox" aria-multiselectable="true" hidden>
+    <div role="option" id="custom-remote" aria-selected="false">Remote</div>
+    <div role="option" id="custom-hybrid" aria-selected="false">Hybrydowa</div>
+    <div role="option" id="custom-onsite" aria-selected="false">Onsite</div>
+  </div>
+  <label for="city-combo">Miasto</label>
+  <input id="city-combo" name="city" role="combobox" aria-autocomplete="list" aria-controls="city-options" aria-expanded="false">
+  <div id="city-options" role="listbox" hidden></div>
   <span role="switch" aria-label="Unsupported control" aria-checked="false" tabindex="0">Off</span>
   <button type="submit">Apply</button>
 </form>
@@ -31,4 +40,41 @@
     window.submissions++;
     event.preventDefault();
   });
+  window.cvChanges = 0;
+  document.querySelector('[name=cv]').addEventListener('change', () => window.cvChanges++);
+  for (const id of ['contract-combo', 'arrangement-combo', 'city-combo']) {
+    const control = document.getElementById(id);
+    const list = document.getElementById(control.getAttribute('aria-controls'));
+    const show = expanded => {
+      list.hidden = !expanded;
+      control.setAttribute('aria-expanded', String(expanded));
+    };
+    if (control.matches('button')) {
+      control.addEventListener('click', () => show(list.hidden));
+    } else {
+      control.addEventListener('input', () => {
+        list.replaceChildren();
+        setTimeout(() => {
+          if (control.value.toLowerCase() !== 'kraków') return;
+          list.innerHTML = '<div id="krakow" role="option" aria-selected="false">Kraków</div>';
+          show(true);
+        }, 15);
+      });
+    }
+    list.addEventListener('click', event => {
+      const option = event.target.closest('[role=option]');
+      if (!option) return;
+      option.setAttribute('aria-selected', 'true');
+      if (id !== 'arrangement-combo') show(false);
+      if (id === 'city-combo') control.value = option.textContent;
+      if (id === 'contract-combo' && !document.getElementById('available')) {
+        control.insertAdjacentHTML('beforebegin', '<label>Availability <input id="available"></label>');
+        document.getElementById('available').addEventListener('input', () => {
+          if (!document.getElementById('notice')) {
+            control.insertAdjacentHTML('beforebegin', '<label>Notice period <input id="notice"></label>');
+          }
+        });
+      }
+    });
+  }
 </script>

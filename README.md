@@ -50,7 +50,7 @@ names and proposed profile keys, then closes the inspection browser. It does not
 change form values, open custom widgets, upload files or submit the application.
 Opening the URL itself still makes network requests.
 
-Fill mode writes supported native controls and uploads an explicitly approved CV
+Fill mode writes supported controls and uploads an explicitly approved CV
 to a recognized CV field. Supplying the URL authorizes its exact origin to
 receive candidate data. Filling can trigger background network requests before
 submission. Unexpected redirect, frame and form-destination origins require
@@ -60,3 +60,15 @@ consent fields stay manual.
 ApplyKit blocks form navigations while filling, then removes that block for
 review. It does not click Apply or submit. Inspect the results in Chromium and
 submit manually if appropriate. Close the application tab to end the session.
+
+Native inputs, textareas, single/multiple selects, radio groups and explicitly
+approved yes/no checkboxes are supported. Custom support is limited to a
+`button[type=button][role=combobox]` with an owned ARIA listbox and existing
+options, or a text/search input using `aria-autocomplete=list`. Options need
+unique IDs and readable `aria-selected` state. Multi-select is supported for
+button comboboxes. An unverified autocomplete may leave search text in the
+input; it is not reported as a selection.
+
+ApplyKit remaps new or changed fields once after filling. Later changes,
+unsupported widgets and authentication or browser challenges require manual
+handling.

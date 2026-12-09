@@ -1,5 +1,6 @@
 from collections.abc import Generator
 from contextlib import contextmanager
+from dataclasses import dataclass
 
 from playwright.sync_api import BrowserContext, Page, Route, sync_playwright
 
@@ -35,20 +36,25 @@ def open_application(url: str, settings: Settings) -> Generator[Page]:
             browser.close()
 
 
+@dataclass
+class NavigationGuard:
+    blocked: bool = False
+
+
 @contextmanager
-def block_automatic_navigation(context: BrowserContext) -> Generator[list[None]]:
-    attempts: list[None] = []
+def block_automatic_navigation(context: BrowserContext) -> Generator[NavigationGuard]:
+    state = NavigationGuard()
 
     def guard(route: Route) -> None:
         if route.request.is_navigation_request():
-            attempts.append(None)
+            state.blocked = True
             route.abort("blockedbyclient")
         else:
             route.fallback()
 
     context.route("**/*", guard)
     try:
-        yield attempts
+        yield state
     finally:
         context.unroute("**/*", guard)
 

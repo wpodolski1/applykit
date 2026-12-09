@@ -21,7 +21,11 @@ def test_dry_run_reports_mapping_without_mutating_fixture(page, fixture_url, cap
     out = capsys.readouterr().out
     assert "First name → first_name: proposed" in out
     assert "Years after graduation: unresolved" in out
-    assert "Rodzaj umowy: unsupported" in out
+    assert "Rodzaj umowy → contract_type: proposed" in out
+    assert (
+        "Miasto → city: manual review (Options are only available during interaction)"
+        in out
+    )
     assert profile.candidate.email not in out
     assert "previous@example.invalid" not in out
     assert state(page) == before
