@@ -1,7 +1,7 @@
 from pathlib import Path
 
-from job.config import load_profile
-from job.pipeline import dry_run, print_report
+from job.config import http_origin, load_profile
+from job.pipeline import print_report, run_form
 
 
 def state(page):
@@ -12,10 +12,10 @@ def state(page):
     })""")
 
 
-def test_dry_run_reports_mapping_without_mutating_fixture(page, capsys):
+def test_dry_run_reports_mapping_without_mutating_fixture(page, fixture_url, capsys):
     before = state(page)
     profile = load_profile(Path("examples/profile.example.yaml"))
-    print_report(dry_run(page, profile.candidate))
+    print_report(run_form(page, profile, http_origin(fixture_url), dry=True))
     out = capsys.readouterr().out
     assert "First name → first_name: proposed" in out
     assert "Years after graduation: unresolved" in out

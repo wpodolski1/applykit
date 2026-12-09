@@ -149,6 +149,9 @@ values. Document that read-only navigation may still issue network requests.
 
 ### P3 — Validated native filling and approved upload
 
+**Status:** Implemented — native controls and approved CV upload are validated,
+read back, and left in the browser for manual review.
+
 **Depends on:** P2.
 **Primary files:** `src/job/{validator,executor,browser,pipeline,cli}.py`,
 `tests/test_validator.py`, `tests/test_executor.py`, `tests/test_pipeline.py`.

@@ -16,11 +16,20 @@ el => {
     const shown = node => !!node.getClientRects().length &&
         !node.closest('[hidden], [inert], [aria-hidden=true]') &&
         getComputedStyle(node).visibility === 'visible';
+    const text = node => {
+        if (!node) return '';
+        const excluded = 'input,select,textarea,button,[role=combobox],[hidden],[aria-hidden=true]';
+        if (!node.querySelector(excluded)) return node.innerText || '';
+        const copy = node.cloneNode(true);
+        copy.querySelectorAll(excluded).forEach(child => child.remove());
+        return copy.textContent || '';
+    };
+    const nativeName = node => cap(Array.from(node.labels || [], text).join(' '));
     const name = node => {
         const refs = (node.getAttribute('aria-labelledby') || '').trim().split(/\s+/, 8);
-        const labelled = refs.map(id => document.getElementById(id)?.innerText || '').join(' ').trim();
+        const labelled = refs.map(id => text(document.getElementById(id))).join(' ').trim();
         return cap(labelled || node.getAttribute('aria-label') ||
-            Array.from(node.labels || [], label => label.innerText).join(' ') ||
+            nativeName(node) ||
             node.getAttribute('title'));
     };
     const form = el.form || el.closest('form');
@@ -34,12 +43,16 @@ el => {
         el.tagName === 'TEXTAREA' ? 'textarea' : el.tagName === 'SELECT' ?
         (el.multiple ? 'multi-select' : 'select') : el.tagName === 'INPUT' ? el.type : 'unsupported';
     const options = kind === 'radio' ? radios : el.options || [];
-    const alternates = form ? Array.from(form.elements).filter(node =>
-        ['submit', 'image'].includes(node.type) && node.hasAttribute('formaction'))
+    const alternates = form ? Array.from(document.querySelectorAll('button[formaction],input[formaction]'))
+        .filter(node => node.form === form && ['submit', 'image'].includes(node.type))
         .slice(0, 41).map(node => node.formAction) : [];
+    const description = (el.getAttribute('aria-describedby') || '').trim().split(/\s+/, 8)
+        .map(id => document.getElementById(id)?.innerText || '').join(' ');
     return {
         connected: el.isConnected, primary: !radio || radios[0] === el,
-        label: (radio ? legend : '') || name(el), context: legend,
+        label: (radio ? legend : '') || name(el), context: cap(`${legend} ${description}`),
+        nativeLabel: nativeName(el),
+        name: el.getAttribute('name'), effectiveOrigin: self.origin,
         placeholder: cap(el.getAttribute('placeholder')),
         kind, required: radios.some(node => node.required) || el.getAttribute('aria-required') === 'true',
         disabled: el.matches(':disabled,[aria-disabled=true],[readonly]'), visible: shown(el),
@@ -74,6 +87,9 @@ class Descriptor(TypedDict):
     primary: bool
     label: str
     context: str
+    nativeLabel: str
+    name: str | None
+    effectiveOrigin: str
     placeholder: str
     kind: str
     required: bool

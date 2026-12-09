@@ -27,7 +27,7 @@ Only FAQ entries with `approved: true` are eligible for filling.
 | `JOB_AGENT_OLLAMA_MODEL` | Model name, default `qwen2.5:7b`. |
 | `JOB_AGENT_ALLOW_REMOTE_OLLAMA` | Set to `1` only to explicitly allow a non-loopback endpoint. |
 
-## Read-only form inspection
+## Inspect and fill
 
 On NixOS, use system Chromium or run `nix shell nixpkgs#chromium` and set
 `JOB_AGENT_BROWSER_EXECUTABLE="$(command -v chromium)"` in that shell. On
@@ -35,11 +35,22 @@ supported non-NixOS platforms, `uv run playwright install chromium` installs
 the default browser. A graphical session is required.
 
 ```sh
+uv run job-agent "https://example.com/apply"
 uv run job-agent "https://example.com/apply" --dry-run
 ```
 
 Dry-run opens the URL in Chromium, reports recognized Polish and English field
 names and proposed profile keys, then closes the inspection browser. It does not
 change form values, open custom widgets, upload files or submit the application.
-Opening the URL itself still makes network requests. Form filling is not yet
-available.
+Opening the URL itself still makes network requests.
+
+Fill mode writes supported native controls and uploads an explicitly approved CV
+to a recognized CV field. Supplying the URL authorizes its exact origin to
+receive candidate data. Filling can trigger background network requests before
+submission. Unexpected redirect, frame and form-destination origins require
+terminal approval; noninteractive runs deny them. Unknown destinations and
+consent fields stay manual.
+
+ApplyKit blocks form navigations while filling, then removes that block for
+review. It does not click Apply or submit. Inspect the results in Chromium and
+submit manually if appropriate. Close the application tab to end the session.

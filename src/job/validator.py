@@ -1,0 +1,234 @@
+import re
+from collections import Counter
+from dataclasses import dataclass
+from enum import StrEnum
+from pathlib import Path
+
+from .browser import origin_or_none
+from .config import ConfigError, LoadedProfile
+from .extractor import Field
+from .mapper import normalized
+from .schemas import (
+    Candidate,
+    Kind,
+    MappingProposal,
+    ProfileKey,
+    ProfileValue,
+    Status,
+    resolve_value,
+)
+
+
+class Operation(StrEnum):
+    FILL = "fill"
+    SELECT = "select"
+    CHECK = "check"
+    UPLOAD = "upload"
+
+
+@dataclass(frozen=True)
+class Action:
+    field: Field
+    operation: Operation
+    value: str | tuple[int, ...] | bool | Path
+    profile_key: str | None = None
+
+
+class Rejected(ValueError):
+    def __init__(self, reason: str, status: Status = Status.FAILED):
+        super().__init__(reason)
+        self.status = status
+
+
+CONSENT = re.compile(
+    r"\b(?:consent|privacy|gdpr|marketing|newsletter|declaration|declare|acknowledge|"
+    r"terms|policy|agreement|agree|accept|waiver|rodo|zgod\w*|oświadcz\w*|"
+    r"akcept\w*|regulamin\w*|prywatno\w*|przetwarzan\w*|potwierdz\w*)\b"
+)
+CV_LABELS = {
+    "cv",
+    "resume",
+    "résumé",
+    "curriculum vitae",
+    "upload cv",
+    "attach cv",
+    "załącz cv",
+    "życiorys",
+}
+CHOICE_ALIASES = {
+    "remote": {"zdalna", "zdalnie", "praca zdalna"},
+    "hybrid": {"hybrydowa", "hybrydowo", "praca hybrydowa"},
+    "onsite": {"on site", "stacjonarna", "stacjonarnie", "praca stacjonarna"},
+    "full time": {"pełny etat", "pełen etat"},
+    "part time": {"niepełny etat", "część etatu"},
+    "employment contract": {"umowa o pracę"},
+    "poland": {"polska"},
+}
+NUMBER = re.compile(r"-?\d+(?:\.\d+)?", re.ASCII)
+
+
+def collect_proposals(
+    proposals: list[MappingProposal], known: set[str]
+) -> tuple[dict[str, MappingProposal], set[str], bool]:
+    counts = Counter(item.field_id for item in proposals)
+    duplicates = {
+        identity
+        for identity, count in counts.items()
+        if count > 1 and identity in known
+    }
+    accepted = {
+        item.field_id: item
+        for item in proposals
+        if item.field_id in known and counts[item.field_id] == 1
+    }
+    return accepted, duplicates, not counts.keys() <= known
+
+
+def eligibility(field: Field) -> None:
+    meta, data = field.metadata, field.descriptor
+    if meta.kind in {Kind.UNSUPPORTED, Kind.COMBOBOX}:
+        raise Rejected("Control is not supported by this pass", Status.UNSUPPORTED)
+    if not meta.label or data["disabled"]:
+        raise Rejected("Control is unlabelled, disabled or read-only", Status.REVIEW)
+    text = " ".join(
+        (
+            data["label"],
+            data["context"],
+            data["nativeLabel"],
+            data["name"] or "",
+            *(option["label"] for option in data["options"]),
+        )
+    )
+    if CONSENT.search(normalized(text)):
+        raise Rejected("Consent and declarations are always manual", Status.REVIEW)
+
+
+def required_origins(field: Field) -> frozenset[str]:
+    data = field.descriptor
+    destination = data["destination"]
+    alternates = data["alternates"]
+    if (
+        not destination
+        or len(alternates) > 40
+        or data["effectiveOrigin"] != field.frame_origin
+    ):
+        raise Rejected("Form destination or frame origin is unknown", Status.REVIEW)
+    origins = {
+        field.top_origin,
+        field.frame_origin,
+        origin_or_none(destination),
+        *(origin_or_none(url) for url in alternates),
+    }
+    if None in origins:
+        raise Rejected("Form destination or frame origin is unknown", Status.REVIEW)
+    return frozenset(origin for origin in origins if origin is not None)
+
+
+def choice_indices(
+    field: Field, value: ProfileValue, option_ids: tuple[str, ...]
+) -> tuple[int, ...]:
+    values = (value,) if isinstance(value, str) else value
+    if not isinstance(values, tuple) or not values:
+        raise Rejected("Profile value is incompatible with choice control")
+    if len(values) != 1 and field.metadata.kind != Kind.MULTI_SELECT:
+        raise Rejected("More than one profile choice is available", Status.REVIEW)
+    options = field.metadata.options
+    indices = []
+    for item in values:
+        needle = normalized(item)
+        aliases = CHOICE_ALIASES.get(needle, set()) | {needle}
+        matches = [
+            i
+            for i, option in enumerate(options)
+            if not option.disabled and normalized(option.label) in aliases
+        ]
+        if len(matches) != 1:
+            raise Rejected(
+                "No unique option matches the approved profile value", Status.REVIEW
+            )
+        indices.append(matches[0])
+    if len(set(indices)) != len(indices):
+        raise Rejected("Conflicting profile choices", Status.REVIEW)
+    ids = {options[i].id for i in indices}
+    if option_ids and (ids != set(option_ids) or len(option_ids) != len(ids)):
+        raise Rejected("Proposed options do not match approved profile values")
+    return tuple(sorted(indices))
+
+
+def _faq_matches(profile: Candidate, field: Field, key: str) -> bool:
+    entry = profile.faq.get(key[4:])
+    return bool(
+        entry
+        and entry.approved
+        and normalized(entry.question) == normalized(field.metadata.label)
+    )
+
+
+def validate(
+    field: Field, proposal: MappingProposal | None, profile: LoadedProfile
+) -> Action:
+    eligibility(field)
+    kind = field.metadata.kind
+    if kind == Kind.FILE:
+        if proposal or normalized(field.metadata.label) not in CV_LABELS:
+            raise Rejected("Only a recognized CV field is eligible", Status.REVIEW)
+        try:
+            path = profile.cv_for_upload()
+        except ConfigError as error:
+            raise Rejected(str(error)) from None
+        if path is None:
+            raise Rejected("No explicitly approved CV", Status.REVIEW)
+        return Action(field, Operation.UPLOAD, path)
+    if proposal is None:
+        raise Rejected("No deterministic match", Status.UNRESOLVED)
+    if proposal.field_id != field.metadata.id:
+        raise Rejected("Unknown or stale field mapping")
+    key = proposal.profile_key
+    faq = key.startswith("faq.") and _faq_matches(profile.candidate, field, key)
+    if key not in ProfileKey._value2member_map_ and not faq:
+        raise Rejected("Profile key is not approved for this field")
+    if proposal.review_required:
+        raise Rejected("Mapping requires manual review", Status.REVIEW)
+    value = resolve_value(profile.candidate, key)
+    if value is None:
+        raise Rejected("Profile value unavailable", Status.UNRESOLVED)
+    if kind in {Kind.SELECT, Kind.MULTI_SELECT, Kind.RADIO}:
+        indices = choice_indices(field, value, proposal.option_ids)
+        return Action(
+            field,
+            Operation.CHECK if kind == Kind.RADIO else Operation.SELECT,
+            indices,
+            key,
+        )
+    if proposal.option_ids:
+        raise Rejected("Options are not supported for this control")
+    if kind == Kind.CHECKBOX:
+        if not (faq and isinstance(value, bool)):
+            raise Rejected(
+                "Checkbox requires an exact approved yes/no answer", Status.REVIEW
+            )
+        return Action(field, Operation.CHECK, value, key)
+    if (
+        kind == Kind.EMAIL
+        and key != ProfileKey.EMAIL
+        or kind == Kind.TEL
+        and key != ProfileKey.PHONE
+    ):
+        raise Rejected("Profile key is incompatible with this control")
+    if isinstance(value, bool):
+        raise Rejected("A yes/no answer cannot fill a text control")
+    if isinstance(value, tuple):
+        if kind != Kind.TEXTAREA:
+            raise Rejected(
+                "Multiple values require a multi-value or multiline control",
+                Status.REVIEW,
+            )
+        value = "\n".join(value)
+    if kind == Kind.NUMBER and not NUMBER.fullmatch(value):
+        raise Rejected(
+            "Number field requires an explicitly approved unitless number",
+            Status.REVIEW,
+        )
+    if kind != Kind.TEXTAREA and any(char in value for char in "\r\n"):
+        raise Rejected("Multiline value is incompatible with this field")
+    return Action(field, Operation.FILL, value, key)

@@ -4,9 +4,23 @@ from pathlib import Path
 
 from playwright.sync_api import Error
 
-from .browser import open_application
+from .browser import keep_open_for_review, open_application
 from .config import ConfigError, Settings, http_origin, load_profile
-from .pipeline import dry_run, print_report
+from .pipeline import print_report, run_form
+
+
+def approve_origin(origin: str) -> bool:
+    if not sys.stdin.isatty():
+        return False
+    try:
+        return (
+            input(f"Allow {origin} to receive candidate data before submission? [y/N] ")
+            .strip()
+            .lower()
+            == "y"
+        )
+    except EOFError:
+        return False
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -20,7 +34,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     try:
-        http_origin(args.url)
+        initial_origin = http_origin(args.url)
         settings = Settings.from_env()
         profile = load_profile(args.profile)
     except ConfigError as error:
@@ -28,13 +42,28 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     if not args.dry_run:
         print(
-            "Filling is not available yet. Use --dry-run to inspect the form.",
-            file=sys.stderr,
+            f"Filling authorizes {initial_origin} to receive candidate data before submission.",
+            flush=True,
         )
-        return 1
     try:
         with open_application(args.url, settings) as page:
-            print_report(dry_run(page, profile.candidate))
+            print_report(
+                run_form(
+                    page,
+                    profile,
+                    initial_origin,
+                    dry=args.dry_run,
+                    approve=approve_origin,
+                )
+            )
+            if not args.dry_run:
+                print(
+                    "Review in Chromium and submit manually. Close the application tab to end the session.",
+                    flush=True,
+                )
+                keep_open_for_review(page)
+    except KeyboardInterrupt:
+        return 130
     except Error:
         print(
             "Browser unavailable or navigation failed. Check the URL and Chromium setup.",

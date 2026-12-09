@@ -1,7 +1,7 @@
 from collections.abc import Generator
 from contextlib import contextmanager
 
-from playwright.sync_api import Page, sync_playwright
+from playwright.sync_api import BrowserContext, Page, Route, sync_playwright
 
 from .config import ConfigError, Settings, http_origin
 
@@ -33,3 +33,35 @@ def open_application(url: str, settings: Settings) -> Generator[Page]:
             yield page
         finally:
             browser.close()
+
+
+@contextmanager
+def block_automatic_navigation(context: BrowserContext) -> Generator[list[None]]:
+    attempts: list[None] = []
+
+    def guard(route: Route) -> None:
+        if route.request.is_navigation_request():
+            attempts.append(None)
+            route.abort("blockedbyclient")
+        else:
+            route.fallback()
+
+    context.route("**/*", guard)
+    try:
+        yield attempts
+    finally:
+        context.unroute("**/*", guard)
+
+
+def keep_open_for_review(page: Page) -> None:
+    if not page.is_closed():
+        page.wait_for_event("close", timeout=0)
+
+
+def has_application_barrier(page: Page) -> bool:
+    challenge = (
+        "input[type=password]:visible, iframe[title*=CAPTCHA i]:visible, "
+        'iframe[src*="recaptcha"]:visible, iframe[src*="hcaptcha"]:visible, '
+        ".cf-turnstile:visible, #challenge-form:visible"
+    )
+    return bool(page.locator(challenge).count())
