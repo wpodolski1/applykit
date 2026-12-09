@@ -1,0 +1,31 @@
+first_name: Ada
+last_name: Przykładowa
+email: ada@example.invalid
+phone: "+48 000 000 000"
+country: Poland
+city: Kraków
+linkedin: https://example.invalid/ada-network
+github: https://example.invalid/ada-code
+programming_languages: [Python, Rust]
+skills: [pytest, PostgreSQL]
+languages:
+  - {name: Polish, proficiency: native}
+  - {name: English, proficiency: C1}
+education:
+  - {institution: Example University, qualification: BSc Computer Science}
+experience:
+  - employer: Fictional Systems
+    title: Software Engineer
+    details: Maintained automated test suites.
+availability: Immediately
+notice_period: One month
+contract_type: Employment contract
+compensation: {amount: 15000, currency: PLN, period: month}
+work_arrangement: [remote, hybrid]
+employment_schedule: [full-time]
+cv: {path: cv.pdf, approved: false}
+faq:
+  eligible_to_work:
+    question: Are you eligible to work in Poland?
+    answer: true
+    approved: true

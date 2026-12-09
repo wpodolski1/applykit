@@ -1,0 +1,23 @@
+[project]
+name = "job"
+version = "0.1.0"
+description = "Local job application form assistant"
+readme = "README.md"
+authors = [
+    { name = "wpodolski1", email = "wojciech.podolski195@gmail.com" }
+]
+requires-python = ">=3.13"
+dependencies = [
+    "pydantic>=2.12,<3",
+    "pyyaml>=6,<7",
+]
+
+[project.scripts]
+job-agent = "job.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=9,<10", "ruff>=0.14,<1"]
+
+[build-system]
+requires = ["uv_build>=0.13.9,<0.14.0"]
+build-backend = "uv_build"
