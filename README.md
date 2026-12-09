@@ -27,5 +27,19 @@ Only FAQ entries with `approved: true` are eligible for filling.
 | `JOB_AGENT_OLLAMA_MODEL` | Model name, default `qwen2.5:7b`. |
 | `JOB_AGENT_ALLOW_REMOTE_OLLAMA` | Set to `1` only to explicitly allow a non-loopback endpoint. |
 
-This increment validates the URL and profile. Browser inspection and filling are
-not available yet; a valid invocation reports that limitation without opening a page.
+## Read-only form inspection
+
+On NixOS, use system Chromium or run `nix shell nixpkgs#chromium` and set
+`JOB_AGENT_BROWSER_EXECUTABLE="$(command -v chromium)"` in that shell. On
+supported non-NixOS platforms, `uv run playwright install chromium` installs
+the default browser. A graphical session is required.
+
+```sh
+uv run job-agent "https://example.com/apply" --dry-run
+```
+
+Dry-run opens the URL in Chromium, reports recognized Polish and English field
+names and proposed profile keys, then closes the inspection browser. It does not
+change form values, open custom widgets, upload files or submit the application.
+Opening the URL itself still makes network requests. Form filling is not yet
+available.

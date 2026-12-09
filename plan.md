@@ -120,6 +120,9 @@ valid profile loading and invalid configuration have deterministic outcomes.
 
 ### P2 — Read-only extraction and deterministic dry-run
 
+**Status:** Implemented — visible-browser extraction, bilingual deterministic
+matching and a redacted dry-run verified against the local fixture.
+
 **Depends on:** P1.
 **Primary files:** `src/job/{browser,extractor,mapper,pipeline,cli}.py`,
 `tests/fixtures/`, `tests/test_extractor.py`, `tests/test_mapper.py`,

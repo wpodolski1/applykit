@@ -2,7 +2,11 @@ import argparse
 import sys
 from pathlib import Path
 
+from playwright.sync_api import Error
+
+from .browser import open_application
 from .config import ConfigError, Settings, http_origin, load_profile
+from .pipeline import dry_run, print_report
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -17,13 +21,24 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         http_origin(args.url)
-        Settings.from_env()
-        load_profile(args.profile)
+        settings = Settings.from_env()
+        profile = load_profile(args.profile)
     except ConfigError as error:
         print(f"Configuration error: {error}", file=sys.stderr)
         return 2
-    print(
-        "Profile validated. Browser inspection and filling are not available in this milestone.",
-        file=sys.stderr,
-    )
-    return 1
+    if not args.dry_run:
+        print(
+            "Filling is not available yet. Use --dry-run to inspect the form.",
+            file=sys.stderr,
+        )
+        return 1
+    try:
+        with open_application(args.url, settings) as page:
+            print_report(dry_run(page, profile.candidate))
+    except Error:
+        print(
+            "Browser unavailable or navigation failed. Check the URL and Chromium setup.",
+            file=sys.stderr,
+        )
+        return 1
+    return 0

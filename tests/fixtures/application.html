@@ -1,0 +1,34 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>ApplyKit bilingual fixture</title>
+<form id="application" action="/submitted" method="post">
+  <label for="first">First name</label><input id="first" name="first" required>
+  <label>Nazwisko <input id="last" name="last"></label>
+  <label>Email <input id="email" name="email" type="email" value="previous@example.invalid"></label>
+  <label>Numer telefonu <input id="phone" name="phone" type="tel"></label>
+  <label>Years after graduation <input id="number" name="number" type="number"></label>
+  <label>Umiejętności <textarea name="skills"></textarea></label>
+  <label>Kraj <select name="country"><option value="">Choose</option><option value="pl">Poland</option></select></label>
+  <label>Tryb pracy <select name="arrangement" multiple><option value="r">Remote</option><option value="h">Hybrydowa</option></select></label>
+  <fieldset><legend>Wymiar etatu</legend>
+    <label><input name="schedule" type="radio" value="full"> Pełny etat</label>
+    <label><input name="schedule" type="radio" value="part"> Part-time</label>
+  </fieldset>
+  <label><input type="checkbox" name="eligible"> Are you eligible to work in Poland?</label>
+  <label><input type="checkbox" name="consent" required> Zgoda na przetwarzanie danych osobowych</label>
+  <label>CV <input type="file" name="cv" accept="application/pdf"></label>
+  <span id="custom-label">Rodzaj umowy</span>
+  <button type="button" role="combobox" aria-labelledby="custom-label" aria-controls="contracts" aria-expanded="false">Choose</button>
+  <div id="contracts" role="listbox" hidden>
+    <div role="option" id="employment" aria-selected="false">Employment contract</div>
+  </div>
+  <span role="switch" aria-label="Unsupported control" aria-checked="false" tabindex="0">Off</span>
+  <button type="submit">Apply</button>
+</form>
+<script>
+  window.submissions = 0;
+  document.querySelector('form').addEventListener('submit', event => {
+    window.submissions++;
+    event.preventDefault();
+  });
+</script>

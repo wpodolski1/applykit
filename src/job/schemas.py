@@ -140,3 +140,59 @@ def resolve_value(profile: Candidate, key: str) -> ProfileValue | None:
             if isinstance(value, list):
                 return tuple(value) or None
             return value
+
+
+class Kind(StrEnum):
+    TEXT = "text"
+    EMAIL = "email"
+    TEL = "tel"
+    NUMBER = "number"
+    TEXTAREA = "textarea"
+    SELECT = "select"
+    MULTI_SELECT = "multi-select"
+    RADIO = "radio"
+    CHECKBOX = "checkbox"
+    FILE = "file"
+    COMBOBOX = "combobox"
+    UNSUPPORTED = "unsupported"
+
+
+class Option(StrictModel):
+    id: str
+    label: str
+    disabled: bool
+
+
+class FieldMetadata(StrictModel):
+    id: str
+    label: str
+    placeholder: str
+    context: str
+    kind: Kind
+    required: bool
+    options: tuple[Option, ...]
+
+
+class MappingProposal(StrictModel):
+    field_id: str
+    profile_key: str
+    option_ids: tuple[str, ...] = ()
+    review_required: bool = True
+
+
+class Status(StrEnum):
+    PROPOSED = "proposed"
+    VERIFIED = "verified"
+    FAILED = "validation failure"
+    UNVERIFIED = "unverified"
+    UNRESOLVED = "unresolved"
+    UNSUPPORTED = "unsupported"
+    REVIEW = "manual review"
+
+
+class FieldResult(StrictModel):
+    field_id: str
+    label: str
+    status: Status
+    profile_key: str | None = None
+    reason: str = ""
