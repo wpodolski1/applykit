@@ -35,10 +35,10 @@ Provider errors leave those fields unresolved; exact matches still work.
 
 ## Inspect and fill
 
-On NixOS, use system Chromium or run `nix shell nixpkgs#chromium` and set
-`JOB_AGENT_BROWSER_EXECUTABLE="$(command -v chromium)"` in that shell. On
-supported non-NixOS platforms, `uv run playwright install chromium` installs
-the default browser. A graphical session is required.
+On NixOS, use system Chromium or enter `nix shell nixpkgs#chromium`, then run
+`export JOB_AGENT_BROWSER_EXECUTABLE="$(command -v chromium)"` in that shell.
+On supported non-NixOS platforms, `uv run playwright install chromium` installs
+the default browser. A graphical session is required for the CLI and browser tests.
 
 ```sh
 uv run job-agent "https://example.com/apply"
@@ -72,3 +72,35 @@ input; it is not reported as a selection.
 ApplyKit remaps new or changed fields once after filling. Later changes,
 unsupported widgets and authentication or browser challenges require manual
 handling.
+
+## Try the local fixture
+
+From the repository root, serve the fictional application in one terminal:
+
+```sh
+uv run python -m http.server 8765 --bind 127.0.0.1 --directory tests/fixtures
+```
+
+In another terminal, with the same Chromium setup:
+
+```sh
+uv run job-agent http://127.0.0.1:8765/application.html --profile examples/profile.example.yaml --dry-run
+uv run job-agent http://127.0.0.1:8765/application.html --profile examples/profile.example.yaml
+```
+
+The public example deliberately does not approve any file. The automated test
+creates and approves a temporary fictional CV to exercise the upload. Ollama
+is optional for this manual smoke check: if unavailable, semantic fields stay
+unresolved and exact bilingual matches still work.
+
+## Release checks
+
+```sh
+uv run pytest
+uv run ruff check .
+uv run ruff format --check .
+```
+
+Tests use visible Chromium, loopback-only fixtures and mocked Ollama responses.
+They do not require a live model, real candidate data or a recruitment account.
+No specific third-party recruitment platform has been verified.

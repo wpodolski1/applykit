@@ -226,9 +226,13 @@ dynamic redirect to an unapproved origin. Submission count remains zero.
 
 ### P6 — Release proof and agent handoff
 
+**Status:** Implemented — both installed CLI modes exercised against the local
+bilingual fixture and mock Ollama HTTP API. The fill process stays alive for
+review. Live Ollama and third-party recruitment sites are not release checks.
+Ollama inference uses a separate worker thread from Playwright's sync driver.
+
 **Depends on:** P5.
-**Primary files:** `tests/test_pipeline.py`, `README.md`, environment configuration
-needed for the documented NixOS setup.
+**Primary files:** `tests/test_cli.py`, `tests/test_pipeline.py`, `README.md`.
 
 - Run the complete extraction-to-fill workflow on the bilingual local fixture,
   with mocked model responses, before any real recruitment site.

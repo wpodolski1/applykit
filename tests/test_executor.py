@@ -12,17 +12,6 @@ from job.schemas import Status
 from job.validator import validate
 
 
-@pytest.fixture
-def approved_profile(tmp_path):
-    raw = Path("examples/profile.example.yaml").read_text(encoding="utf-8")
-    profile = tmp_path / "profile.yaml"
-    profile.write_text(
-        raw.replace("approved: false", "approved: true"), encoding="utf-8"
-    )
-    (tmp_path / "cv.pdf").write_bytes(b"%PDF-1.4\nfictional test CV\n")
-    return load_profile(profile)
-
-
 def test_end_to_end_native_fill_and_approved_cv(page, fixture_url, approved_profile):
     results = run_form(page, approved_profile, http_origin(fixture_url), dry=False)
     by_label = {result.label: result for result in results}

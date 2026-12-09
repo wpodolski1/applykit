@@ -2,6 +2,7 @@ import asyncio
 import json
 import re
 from collections.abc import Callable, Iterable
+from concurrent.futures import ThreadPoolExecutor
 
 from httpx import HTTPError, InvalidURL, TimeoutException
 from langchain_ollama import ChatOllama
@@ -109,7 +110,12 @@ def suggest(
 ) -> list[MappingProposal]:
     payload = _payload(fields, candidate)
     try:
-        return asyncio.run(_suggest(settings, payload)).mappings
+        # Playwright's sync API owns an asyncio loop on this thread.
+        with ThreadPoolExecutor(max_workers=1) as worker:
+            response = worker.submit(
+                lambda: asyncio.run(_suggest(settings, payload))
+            ).result()
+        return response.mappings
     except (TimeoutError, TimeoutException):
         raise MappingUnavailable("Ollama request timed out") from None
     except MappingUnavailable:
