@@ -101,6 +101,14 @@ def collect_proposals(
     return accepted, duplicates, not counts.keys() <= known
 
 
+def reliable_label(field: Field) -> bool:
+    """True for native/ARIA names or strictly corroborated structural rows."""
+    data = field.descriptor
+    return data["labelSource"] == "semantic" or (
+        data["labelSource"] == "structural" and data["corroborated"]
+    )
+
+
 def eligibility(field: Field) -> None:
     meta, data = field.metadata, field.descriptor
     if meta.kind == Kind.UNSUPPORTED or (
@@ -209,7 +217,16 @@ def validate(
     kind = field.metadata.kind
     if field.descriptor["labelSource"] != "semantic":
         exact = deterministic(field.metadata, profile.candidate)
-        if (
+        allowed_radio_faq = (
+            format_faq_boolean
+            and kind == Kind.RADIO
+            and reliable_label(field)
+            and exact is not None
+            and proposal is not None
+            and exact.profile_key.startswith("faq.")
+            and exact.profile_key == proposal.profile_key
+        )
+        if not allowed_radio_faq and (
             kind not in {Kind.TEXT, Kind.EMAIL, Kind.TEL, Kind.TEXTAREA}
             or not exact
             or not proposal

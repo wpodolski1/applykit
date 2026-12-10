@@ -366,3 +366,129 @@ def test_batch_limit_abstains_instead_of_loading_again(
     )
     assert batches == [12] and all(r.status == Status.REVIEW for r in results)
     assert page.locator("input").evaluate_all("els => els.every(e => !e.value)")
+
+
+@pytest.mark.parametrize("dry", [True, False])
+def test_corroborated_structural_rows_and_styled_radios_in_reasoning(
+    page, fixture_url, approved_profile, dry
+):
+    page.set_content("""<form id="application" action="/submitted" method="post">
+        <div>
+          <h6 style="display:none">First Name</h6>
+          <div><input id="first" name="first_name" placeholder="First Name"></div>
+        </div>
+        <div>
+          <h6 style="display:none">This is a Poland-based position. Are you currently based in Poland?</h6>
+          <div>
+            <p>This is a Poland-based position. Are you currently based in Poland?</p>
+            <div>
+              <input id="res_1" name="res" type="radio" style="display:none"><label for="res_1">Yes</label>
+              <input id="res_2" name="res" type="radio" style="display:none"><label for="res_2">No</label>
+            </div>
+          </div>
+        </div>
+        <div>
+          <h6 style="display:none">Are you open to an employment contract (UoP) collaboration model?</h6>
+          <div>
+            <p>Are you open to an employment contract (UoP) collaboration model?</p>
+            <div>
+              <input id="uop_1" name="uop" type="radio" style="display:none"><label for="uop_1">Yes</label>
+              <input id="uop_2" name="uop" type="radio" style="display:none"><label for="uop_2">No</label>
+            </div>
+          </div>
+        </div>
+        <div>
+          <h6 style="display:none">Do you require visa/residence sponsorship to be employed in Poland?</h6>
+          <div>
+            <p>Do you require visa/residence sponsorship to be employed in Poland?</p>
+            <div>
+              <input id="sp_1" name="sp" type="radio" style="display:none"><label for="sp_1">Yes</label>
+              <input id="sp_2" name="sp" type="radio" style="display:none"><label for="sp_2">No</label>
+            </div>
+          </div>
+        </div>
+        <div>
+          <h6 style="display:none">When can you start?</h6>
+          <div><textarea id="start" placeholder="When can you start?"></textarea></div>
+        </div>
+        <div>
+          <h6 style="display:none">What are your salary expectations for a UoP (gross per month)?</h6>
+          <div><textarea id="salary" placeholder="What are your salary expectations for a UoP (gross per month)?"></textarea></div>
+        </div>
+        <div>
+          <h6>Are you currently based in Poland?</h6>
+          <div><input id="uncorroborated"></div>
+        </div>
+        <div>
+          <p>Are you currently based in Poland?</p>
+          <div>
+            <input id="qual_1" name="qual" type="radio" style="display:none"><label for="qual_1">Yes</label>
+            <input id="qual_2" name="qual" type="radio" style="display:none"><label for="qual_2">No</label>
+          </div>
+          <p>Answer yes only if you hold citizenship.</p>
+        </div>
+        <div>
+          <p>Do you accept the Privacy Policy?</p>
+          <div>
+            <input id="priv_1" name="priv" type="radio" style="display:none"><label for="priv_1">Yes</label>
+            <input id="priv_2" name="priv" type="radio" style="display:none"><label for="priv_2">No</label>
+          </div>
+        </div>
+        <div>
+          <input id="cb_hidden" type="checkbox" style="display:none">
+          <label for="cb_hidden">Are you eligible to work in Poland?</label>
+        </div>
+        <div>
+          <h6 style="display:none">Resume/CV</h6>
+          <div><input id="resume" type="file" style="display:none"><label for="resume">Upload File</label></div>
+        </div>
+        <button type="submit">Submit your application</button>
+        </form>""")
+    routed: list[str] = []
+
+    def model(fields, _candidate):
+        routed.extend(f.label for f in fields)
+        mapping = {
+            "This is a Poland-based position. Are you currently based in Poland?": (
+                "residence",
+                "country",
+            ),
+            "Are you open to an employment contract (UoP) collaboration model?": (
+                "contract",
+                "contract_type",
+            ),
+            "When can you start?": ("availability", "availability"),
+            "What are your salary expectations for a UoP (gross per month)?": (
+                "salary",
+                "compensation",
+            ),
+        }
+        return [
+            ReasoningProposal.model_validate(
+                {"field_id": f.id, "operation": op, "evidence_key": key}
+            )
+            for f in fields
+            for op, key in [mapping.get(f.label, ("abstain", "none"))]
+        ]
+
+    results = run_form(
+        page, approved_profile, http_origin(fixture_url), dry=dry, reasoning=model
+    )
+    assert set(routed) == {
+        "This is a Poland-based position. Are you currently based in Poland?",
+        "Are you open to an employment contract (UoP) collaboration model?",
+        "When can you start?",
+        "What are your salary expectations for a UoP (gross per month)?",
+    }
+    assert any("currency" in r.reason for r in results)
+    assert page.locator("#first").input_value() == ("" if dry else "Ada")
+    assert page.locator("#res_1").is_checked() is (not dry)
+    assert page.locator("#uop_1").is_checked() is (not dry)
+    assert page.locator("#sp_2").is_checked() is (not dry)
+    assert page.locator("#start").input_value() == ("" if dry else "Immediately")
+    assert page.locator("#salary").input_value() == ""
+    assert page.locator("#uncorroborated").input_value() == ""
+    assert not page.locator("#qual_1").is_checked()
+    assert not page.locator("#priv_1").is_checked()
+    assert not page.locator("#cb_hidden").is_checked()
+    assert page.locator("#resume").evaluate("el => el.files.length") == 0

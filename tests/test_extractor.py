@@ -134,3 +134,176 @@ def test_visibility_and_inherited_write_restrictions(page):
         "Skills": True,
         "Email": False,
     }
+
+
+def test_corroborated_structural_rows_and_styled_radios(page):
+    page.set_content("""<form>
+        <div>
+          <h6 style="display:none">When can you start?</h6>
+          <div><textarea placeholder="When can you start?"></textarea></div>
+        </div>
+        <div>
+          <h6>Are you currently based in Poland?</h6>
+          <div><input id="plain-uncorroborated"></div>
+        </div>
+        <div>
+          <h6 style="display:none">Which tools have you used?</h6>
+          <div>
+            <input type="text" style="display:none" placeholder="Which tools have you used?">
+            <textarea placeholder="Which tools have you used?"></textarea>
+          </div>
+        </div>
+        <div>
+          <h6 style="display:none">Are you open to remote work?</h6>
+          <div>
+            <p>Are you open to remote work?</p>
+            <div>
+              <input id="rem_1" name="rem" type="radio" style="display:none">
+              <label for="rem_1">Yes</label>
+              <input id="rem_2" name="rem" type="radio" style="display:none">
+              <label for="rem_2">No</label>
+            </div>
+          </div>
+        </div>
+        <div>
+          <p>Are you open to full-time work?</p>
+          <label><input type="radio" name="ft" value="y">Yes</label>
+          <label><input type="radio" name="ft" value="n">No</label>
+        </div>
+        <div>
+          <input id="styled-cb" type="checkbox" style="display:none">
+          <label for="styled-cb">Are you eligible to work in Poland?</label>
+        </div>
+        <div style="display:none">
+          <p>Hidden group</p>
+          <input id="hid_1" name="hid" type="radio" style="display:none">
+          <label for="hid_1">Yes</label>
+          <input id="hid_2" name="hid" type="radio" style="display:none">
+          <label for="hid_2">No</label>
+        </div>
+        </form>""")
+    fields = extract(page).fields
+    summary = [
+        (
+            f.metadata.label,
+            f.metadata.kind,
+            f.descriptor["labelSource"],
+            f.descriptor["corroborated"],
+            f.descriptor["styledRadio"],
+            f.descriptor["visible"],
+            [o.label for o in f.metadata.options if not o.disabled],
+        )
+        for f in fields
+    ]
+    assert summary == [
+        ("When can you start?", Kind.TEXTAREA, "structural", True, False, True, []),
+        (
+            "Are you currently based in Poland?",
+            Kind.TEXT,
+            "structural",
+            False,
+            False,
+            True,
+            [],
+        ),
+        (
+            "Which tools have you used?",
+            Kind.TEXTAREA,
+            "structural",
+            True,
+            False,
+            True,
+            [],
+        ),
+        (
+            "Are you open to remote work?",
+            Kind.RADIO,
+            "structural",
+            True,
+            True,
+            True,
+            ["Yes", "No"],
+        ),
+        (
+            "Are you open to full-time work?",
+            Kind.RADIO,
+            "structural",
+            True,
+            False,
+            True,
+            ["Yes", "No"],
+        ),
+        (
+            "Are you eligible to work in Poland?",
+            Kind.CHECKBOX,
+            "semantic",
+            False,
+            False,
+            False,
+            [],
+        ),
+    ]
+
+
+def test_ambiguous_or_uncorroborated_radio_and_row_containers_fail_closed(page):
+    page.set_content("""<form>
+        <div>
+          <p>Are you currently based in Poland?</p>
+          <div>
+            <input id="q1_1" name="q1" type="radio" style="display:none"><label for="q1_1">Yes</label>
+            <input id="q1_2" name="q1" type="radio" style="display:none"><label for="q1_2">No</label>
+          </div>
+          <p>Answer yes only if you hold a work permit.</p>
+        </div>
+        <div>
+          <p>Shared container</p>
+          <div>
+            <input id="s1_1" name="s1" type="radio" style="display:none"><label for="s1_1">Yes</label>
+            <input id="s1_2" name="s1" type="radio" style="display:none"><label for="s1_2">No</label>
+          </div>
+          <div>
+            <input id="s2_1" name="s2" type="radio" style="display:none"><label for="s2_1">Yes</label>
+            <input id="s2_2" name="s2" type="radio" style="display:none"><label for="s2_2">No</label>
+          </div>
+        </div>
+        <div>
+          <p>Mixed container</p>
+          <div>
+            <input id="m_1" name="m" type="radio"><label for="m_1">Yes</label>
+            <input id="m_2" name="m" type="radio"><label for="m_2">No</label>
+          </div>
+          <input type="text">
+        </div>
+        <div>
+          <p>Interleaved note</p>
+          <label><input type="radio" name="il" value="y">Yes</label>
+          <span>Extra note</span>
+          <label><input type="radio" name="il" value="n">No</label>
+        </div>
+        <div>
+          <h6 style="display:none">Hidden-only radio heading</h6>
+          <div>
+            <input id="ho_1" name="ho" type="radio" style="display:none"><label for="ho_1">Yes</label>
+            <input id="ho_2" name="ho" type="radio" style="display:none"><label for="ho_2">No</label>
+          </div>
+        </div>
+        <div>
+          <h6 style="display:none">When can you start?</h6>
+          <div><input placeholder="When can you start?"></div>
+          <span>Only if available in Q1</span>
+        </div>
+        <div>
+          <p>Link inside option label</p>
+          <div>
+            <input id="lk_1" name="lk" type="radio" style="display:none">
+            <label for="lk_1"><a href="/trap">Yes</a></label>
+            <input id="lk_2" name="lk" type="radio" style="display:none">
+            <label for="lk_2">No</label>
+          </div>
+        </div>
+        </form>""")
+    fields = extract(page).fields
+    radios_and_trailing = [f for f in fields if f.metadata.kind == Kind.RADIO]
+    assert len(radios_and_trailing) == 6
+    assert all(not f.descriptor["corroborated"] for f in fields)
+    assert all(f.descriptor["labelSource"] in {"ambiguous", "none"} for f in fields)

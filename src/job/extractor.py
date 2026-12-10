@@ -64,6 +64,7 @@ el => {
     const nearby = node => {
         const captions = [];
         let shared = false;
+        let corroborated = false;
         const refs = (node.getAttribute('aria-labelledby') || '').trim().split(/\s+/);
         // Responsive layouts may hide the heading and show exactly the same
         // prompt as a placeholder. Never derive a name from hidden text alone.
@@ -80,6 +81,8 @@ el => {
                 (item.matches('label[for]') && item.control !== node)) return '';
             return text(item);
         };
+        const isActiveControl = c => shown(c) ||
+            (c.matches('input[type=radio],input[type=checkbox]') && Array.from(c.labels || []).some(shown));
         let branch = node;
         for (let depth = 0; depth < 2; depth++, branch = branch.parentElement) {
             const row = branch.parentElement;
@@ -91,7 +94,7 @@ el => {
             const before = pieces.slice(0, pieces.indexOf(branch));
             if (!before.length) continue;
             const titles = before.map(caption);
-            if (titles[0] && Array.from(row.querySelectorAll(controls)).filter(shown).length !== 1) {
+            if (titles[0] && Array.from(row.querySelectorAll(controls)).filter(isActiveControl).length !== 1) {
                 shared = true;
                 break;
             }
@@ -101,21 +104,130 @@ el => {
                 if (item.control !== node && !(item.id && refs.includes(item.id))) captions.push(titles[i]);
             }
             if (captions.length && pieces.at(-1) !== branch) shared = true;
+            if (!shared && captions.length === 1 && prompt &&
+                captions[0].replace(/\s+/g, ' ').trim().toLowerCase() ===
+                prompt.replace(/\s+/g, ' ').trim().toLowerCase()) {
+                corroborated = true;
+            }
             break;
         }
-        return {captions, shared};
+        return {captions, shared, corroborated};
+    };
+    const styledRadioLabel = node => {
+        if (node.tagName !== 'INPUT' || node.type !== 'radio' || node.closest(hidden)) return null;
+        if (!node.parentElement || !shown(node.parentElement)) return null;
+        const labels = Array.from(node.labels || []);
+        if (labels.length !== 1) return null;
+        const lbl = labels[0];
+        if (lbl.control !== node || !shown(lbl)) return null;
+        if (lbl.closest('a[href],button,[contenteditable=true]')) return null;
+        if (lbl.querySelector('a,button,select,textarea,[contenteditable]')) return null;
+        if (Array.from(lbl.querySelectorAll('input')).some(inp => inp !== node)) return null;
+        return text(lbl) ? lbl : null;
+    };
+    const commonAncestor = nodes => {
+        if (!nodes.length) return null;
+        let anc = nodes[0].parentElement;
+        while (anc && !nodes.every(n => anc.contains(n))) anc = anc.parentElement;
+        return anc;
     };
     const form = 'form' in el ? el.form : el.closest('form');
+    const nearbyRadio = groupRadios => {
+        if (groupRadios.length < 2) return {captions: [], shared: false, corroborated: false};
+        const radioSet = new Set(groupRadios);
+        const labelNodes = groupRadios.flatMap(r => Array.from(r.labels || []));
+        const groupBox = commonAncestor([...groupRadios, ...labelNodes]);
+        if (!groupBox || groupBox === form || !groupBox.matches('div,li,dd,td,fieldset')) {
+            return {captions: [], shared: false, corroborated: false};
+        }
+        const onlyGroupControls = container => {
+            for (const c of container.querySelectorAll(controls)) {
+                if (radioSet.has(c)) continue;
+                if (shown(c) || c.matches('input[type=radio]') ||
+                    (c.matches('input[type=checkbox],input[type=file]') && Array.from(c.labels || []).some(shown))) {
+                    return false;
+                }
+            }
+            for (const l of container.querySelectorAll('label')) {
+                if (l.control && !radioSet.has(l.control) && shown(l)) return false;
+            }
+            return true;
+        };
+        if (!onlyGroupControls(groupBox)) {
+            return {captions: [], shared: true, corroborated: false};
+        }
+        const radioCaption = item => {
+            if (item.nodeType === Node.TEXT_NODE) return item.textContent.trim();
+            if (!item.matches('p,span,b,strong,div,h1,h2,h3,h4,h5,h6,label') ||
+                item.querySelector(`${controls},a,section,article,form`) ||
+                (item.matches('label') && (item.control || item.hasAttribute('for')))) return '';
+            return text(item);
+        };
+        const extractBefore = (container, firstIdx, lastIdx, pieces) => {
+            if (firstIdx <= 0) return null;
+            if (!onlyGroupControls(container)) return {captions: [], shared: true, corroborated: false};
+            const before = pieces.slice(0, firstIdx);
+            const titles = before.map(radioCaption);
+            if (!titles.every(Boolean)) return {captions: [], shared: true, corroborated: false};
+            const trailing = lastIdx !== pieces.length - 1;
+            return {captions: titles, shared: trailing, corroborated: !trailing && titles.length === 1};
+        };
+        const boxPieces = Array.from(groupBox.childNodes).filter(item =>
+            item.nodeType === Node.TEXT_NODE ? item.textContent.trim() :
+                item.nodeType === Node.ELEMENT_NODE && (shown(item) || groupRadios.some(r => item === r || item.contains(r))));
+        const itemIndices = [];
+        for (let i = 0; i < boxPieces.length; i++) {
+            const p = boxPieces[i];
+            if (groupRadios.some(r => p === r || p.contains(r)) || labelNodes.some(l => p === l || p.contains(l))) {
+                itemIndices.push(i);
+            }
+        }
+        if (itemIndices.length) {
+            const first = itemIndices[0];
+            const last = itemIndices[itemIndices.length - 1];
+            if (itemIndices.length !== (last - first + 1)) {
+                return {captions: [], shared: true, corroborated: false};
+            }
+            if (first > 0 || last < boxPieces.length - 1) {
+                const res = extractBefore(groupBox, first, last, boxPieces);
+                if (res) return res;
+                if (last < boxPieces.length - 1) return {captions: [], shared: true, corroborated: false};
+            }
+        }
+        let branch = groupBox;
+        for (let depth = 0; depth < 2; depth++, branch = branch.parentElement) {
+            const row = branch.parentElement;
+            if (!row || row === form || !row.matches('div,li,dd,td')) break;
+            if (!onlyGroupControls(row)) {
+                return {captions: [], shared: true, corroborated: false};
+            }
+            const pieces = Array.from(row.childNodes).filter(item =>
+                item.nodeType === Node.TEXT_NODE ? item.textContent.trim() :
+                    item.nodeType === Node.ELEMENT_NODE && shown(item));
+            const idx = pieces.indexOf(branch);
+            if (idx < 0) break;
+            if (idx === 0) {
+                if (pieces.length > 1) return {captions: [], shared: true, corroborated: false};
+                continue;
+            }
+            const res = extractBefore(row, idx, idx, pieces);
+            if (res) return res;
+            break;
+        }
+        return {captions: [], shared: false, corroborated: false};
+    };
     const group = el.closest('fieldset');
     const legend = text(group?.querySelector(':scope > legend'));
     const radio = el.type === 'radio' && el.tagName === 'INPUT';
     const radios = radio && el.name ? Array.from(form?.elements || document.querySelectorAll('input[type=radio]'))
         .filter(node => node.type === 'radio' && node.name === el.name && node.form === el.form) : [el];
+    const styledRadio = radio && radios.length >= 2 && !radios.some(shown) &&
+        radios.every(node => !!styledRadioLabel(node));
     const own = names(el);
     // Native labels on radios name *options*, not the group question.
     const semantic = radio ? (legend ? [[legend]] : []) : own.groups;
-    const local = radio ? {captions: [], shared: false} : nearby(el);
-    const invalid = (radio ? radios.some(r => r.closest('fieldset') !== group) :
+    const local = radio ? (legend ? {captions: [], shared: false, corroborated: false} : nearbyRadio(radios)) : nearby(el);
+    const invalid = (radio ? radios.some(r => r.closest('fieldset') !== group) || (local.shared && !semantic.length) :
         own.invalid || (local.shared && !semantic.length)) ||
         ['placeholder', 'title', 'id', 'name'].some(a => (el.getAttribute(a) || '').length > 240);
     const role = el.getAttribute('role');
@@ -152,23 +264,25 @@ el => {
         .map(id => text(document.getElementById(id))).join(' ');
     return {
         connected: el.isConnected, primary: !radio || radios[0] === el,
-        semantic, structural: local.captions, invalid, context: cap(`${legend} ${description}`),
+        semantic, structural: local.captions, corroborated: local.corroborated,
+        styledRadio, invalid, context: cap(`${legend} ${description}`),
         multiNative: !radio && own.multiNative,
         inScope: (FORM_IN_SCOPE)(el, form), nativeLabel: own.native,
         name: el.getAttribute('name'), elementId: el.id, effectiveOrigin: self.origin,
         placeholder: cap(el.getAttribute('placeholder')), title: cap(el.getAttribute('title')),
         kind, required: radios.some(node => node.required) || el.getAttribute('aria-required') === 'true',
-        disabled: disabled(el), visible: shown(el),
+        disabled: disabled(el), visible: shown(el) || styledRadio,
         destination: form?.action || null, alternates, widget,
         options: Array.from(options).slice(0, 41).map(node => {
             const info = radio ? names(node) : null;
             const labels = info?.groups.map(group => cap(group.join(' '))) || [];
+            const radioVisible = radio && (shown(node) || (styledRadio && !!styledRadioLabel(node)));
             return {
                 label: radio ? labels[0] || '' : widget ? cap(node.getAttribute('aria-label') || node.innerText) : cap(node.label),
                 disabled: disabled(node) || !!node.closest('optgroup[disabled]') ||
                     (node.matches('option') && (!!node.closest(hidden) || getComputedStyle(node).display === 'none')) ||
                     (widget?.open && !shown(node)) ||
-                    (radio && (!shown(node) || info.invalid || new Set(labels).size !== 1)) ||
+                    (radio && (!radioVisible || info.invalid || new Set(labels).size !== 1)) ||
                     (!!widget && (!node.id || document.querySelectorAll(`#${CSS.escape(node.id)}`).length !== 1 ||
                         !node.matches('div,li,span,button[type=button]') ||
                         !!node.closest('a[href],label,[contenteditable=true],button:not([type=button])') ||
@@ -209,6 +323,8 @@ class Descriptor(TypedDict):
     primary: bool
     label: str
     labelSource: Literal["semantic", "structural", "hint", "ambiguous", "none"]
+    corroborated: bool
+    styledRadio: bool
     inScope: bool
     context: str
     nativeLabel: str
@@ -324,6 +440,7 @@ def _label(
 
 def describe(control: ElementHandle) -> Descriptor:
     data = control.evaluate(DESCRIBE)
+    corroborated = bool(data.pop("corroborated"))
     data["label"], data["labelSource"] = _label(
         data.pop("semantic"),
         data.pop("structural"),
@@ -332,6 +449,7 @@ def describe(control: ElementHandle) -> Descriptor:
         data.pop("multiNative"),
         data.pop("invalid"),
     )
+    data["corroborated"] = data["labelSource"] == "structural" and corroborated
     return cast(Descriptor, data)
 
 

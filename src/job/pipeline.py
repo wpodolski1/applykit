@@ -240,7 +240,13 @@ def run_form(
                     status = Status.PROPOSED
                     evidence = field.descriptor["labelSource"]
                     reason = (
-                        "" if evidence == "semantic" else f"Exact match from {evidence}"
+                        ""
+                        if evidence == "semantic"
+                        else (
+                            f"Contextual match from corroborated {evidence}"
+                            if source == "contextual"
+                            else f"Exact match from {evidence}"
+                        )
                     )
                 else:
                     if field.identity in attempted or (

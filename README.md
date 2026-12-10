@@ -102,12 +102,16 @@ not its first option. Missing or conflicting associations are not resolved by
 letting a higher-priority guess win. A single local caption paired with one
 visible control, optionally across one wrapper, is weaker evidence. Finally,
 a known field alias in a placeholder, `name`, `id` or title can supply a hint.
-Indirect labels may propose only an exact local key for a text-like control:
-they never go to Ollama or authorize a checkbox, FAQ answer or upload. Hidden
-file inputs and custom-styled hidden radio inputs are not activated.
-A CSS-hidden heading corroborates a placeholder only if its plain text matches
-that prompt exactly in the same one-control row. A styled checkbox with a
-visible label but no visible input is reported for review, never activated.
+Uncorroborated indirect labels may propose only an exact local key for a
+text-like control: they never go to Ollama or authorize a checkbox, FAQ answer
+or upload. In `--reasoning` mode, two strictly corroborated structural patterns
+may also reach contextual inference: (1) a one-control row whose single caption
+or CSS-hidden heading matches the control's visible `placeholder` with no
+trailing qualifiers, and (2) a dedicated single-radio-group container with one
+visible preceding question caption and visible native `<label>` options (also
+supporting exact approved FAQs and verified label activation for CSS-styled
+hidden radio inputs). Hidden file inputs and styled checkboxes with no visible
+input are never activated.
 
 ## Experimental grounded reasoning
 

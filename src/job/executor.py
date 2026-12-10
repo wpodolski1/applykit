@@ -226,7 +226,31 @@ def execute(
                 option = radio.as_element()
                 if option is None:
                     raise Rejected("Radio option is no longer available", Status.REVIEW)
-                option.check(timeout=ACTION_TIMEOUT_MS)
+                if option.is_visible():
+                    option.check(timeout=ACTION_TIMEOUT_MS)
+                elif field.descriptor["styledRadio"]:
+                    label_handle = option.evaluate_handle(
+                        """node => {
+                            const labels = Array.from(node.labels || []);
+                            if (labels.length !== 1) return null;
+                            const lbl = labels[0];
+                            if (lbl.control !== node ||
+                                lbl.closest('a[href],button,[contenteditable=true]') ||
+                                lbl.querySelector('a,button,select,textarea,[contenteditable]')) return null;
+                            return lbl;
+                        }"""
+                    )
+                    try:
+                        label_el = label_handle.as_element()
+                        if label_el is None or not label_el.is_visible():
+                            raise Rejected(
+                                "Radio option label is no longer visible", Status.REVIEW
+                            )
+                        label_el.click(timeout=ACTION_TIMEOUT_MS)
+                    finally:
+                        label_handle.dispose()
+                else:
+                    raise Rejected("Radio option is not visible", Status.REVIEW)
                 verified = (
                     el.evaluate(f"el => ({RADIOS})(el).findIndex(node => node.checked)")
                     == value[0]

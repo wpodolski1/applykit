@@ -29,7 +29,14 @@ from .schemas import (
     MappingProposal,
     Status,
 )
-from .validator import Action, Rejected, eligibility, required_origins, validate
+from .validator import (
+    Action,
+    Rejected,
+    eligibility,
+    reliable_label,
+    required_origins,
+    validate,
+)
 
 type Reasoner = Callable[[list[FieldMetadata], Candidate], list[ReasoningProposal]]
 type Decision = Action | Draft | Rejected
@@ -60,7 +67,7 @@ def _route_fields(state: Plan, runtime: Runtime[Inputs]) -> Plan:
             eligibility(field)
             required_origins(field)
             proposal = deterministic(meta, candidate)
-            if field.descriptor["labelSource"] == "semantic" and not unqualified(field):
+            if reliable_label(field) and not unqualified(field):
                 raise Rejected(
                     "Ambiguous question with additional qualifiers", Status.REVIEW
                 )
@@ -80,7 +87,7 @@ def _route_fields(state: Plan, runtime: Runtime[Inputs]) -> Plan:
                             Status.REVIEW,
                         )
                 direct[fid] = proposal
-            elif field.descriptor["labelSource"] != "semantic":
+            elif not reliable_label(field):
                 raise Rejected(
                     "Indirect label needs an exact text-field match", Status.REVIEW
                 )

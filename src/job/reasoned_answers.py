@@ -10,7 +10,7 @@ from pydantic import Field as Constraint
 from .config import LoadedProfile
 from .extractor import Field
 from .schemas import MAX_SEMANTIC_FIELDS, Kind, Status, StrictModel
-from .validator import Action, Rejected, action_for_value, eligibility
+from .validator import Action, Rejected, action_for_value, eligibility, reliable_label
 
 
 class ReasoningProposal(StrictModel):
@@ -131,7 +131,7 @@ def derive(
     meta, candidate = field.metadata, profile.candidate
     if meta.id != proposal.field_id:
         raise Rejected("Rejected reasoning proposal: stale field ID")
-    if field.descriptor["labelSource"] != "semantic" or not unqualified(field):
+    if not reliable_label(field) or not unqualified(field):
         raise _ambiguous()
     if meta.kind not in {
         Kind.TEXT,
