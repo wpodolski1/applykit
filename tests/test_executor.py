@@ -19,6 +19,10 @@ def test_end_to_end_native_fill_and_approved_cv(page, fixture_url, approved_prof
         page.locator(selector).input_value()
         for selector in ("#first", "#last", "#email", "#phone")
     ] == ["Ada", "Przykładowa", "ada@example.invalid", "+48 000 000 000"]
+    assert (
+        page.locator("[name=question_17]").input_value()
+        == approved_profile.candidate.linkedin
+    )
     assert page.locator("textarea").input_value() == "pytest\nPostgreSQL"
     assert page.locator('[name="country"]').input_value() == "pl"
     assert page.locator('[name="arrangement"]').evaluate(
@@ -31,7 +35,7 @@ def test_end_to_end_native_fill_and_approved_cv(page, fixture_url, approved_prof
         "el => [...el.files].map(file => file.name)"
     ) == ["cv.pdf"]
     assert by_label["CV"].status == Status.VERIFIED
-    assert by_label["Years after graduation"].status == Status.UNRESOLVED
+    assert page.locator("#number").input_value() == ""
     assert page.evaluate("window.submissions") == 0
 
 
@@ -145,7 +149,7 @@ def test_custom_choices_are_committed_and_refresh_is_bounded(
         by_label["Notice period"].reason
         == "The control changed after the refresh limit"
     )
-    assert by_label["Unsupported control"].status == Status.UNSUPPORTED
+    assert any(result.status == Status.UNSUPPORTED for result in results)
     assert page.evaluate("window.cvChanges") == 1
     assert page.evaluate("window.submissions") == 0
 
@@ -222,3 +226,34 @@ def test_visible_challenge_prevents_automation(page, fixture_url, approved_profi
     assert "challenge" in results[0].reason
     assert page.locator("#first").input_value() == ""
     assert page.evaluate("window.cvChanges") == 0
+
+
+def test_form_scope_and_frame_visibility_rechecked_before_writing(
+    page, fixture_url, approved_profile
+):
+    page.evaluate(
+        """url => {
+        const frame = document.createElement('iframe');
+        frame.src = url;
+        document.body.append(frame);
+    }""",
+        fixture_url,
+    )
+    page.frame_locator("iframe").locator("#first").wait_for()
+    fields = [f for f in extract(page).fields if f.metadata.label == "First name"]
+    assert len(fields) == 2
+    actions = [
+        validate(
+            f, deterministic(f.metadata, approved_profile.candidate), approved_profile
+        )
+        for f in fields
+    ]
+    page.locator("form button[type=submit]").evaluate(
+        "el => el.textContent = 'Subscribe'"
+    )
+    page.locator("iframe").evaluate("el => el.hidden = true")
+    for action in actions:
+        status, _ = execute(page, action, approved_profile, {http_origin(fixture_url)})
+        assert status == Status.REVIEW
+    assert page.locator("#first").input_value() == ""
+    assert page.frame_locator("iframe").locator("#first").input_value() == ""

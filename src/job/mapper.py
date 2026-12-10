@@ -21,7 +21,12 @@ ALIASES = {
     ),
     ProfileKey.CITY: ("city", "miasto", "miejscowość"),
     ProfileKey.COUNTRY: ("country", "kraj"),
-    ProfileKey.LINKEDIN: ("linkedin", "linkedin url", "profil linkedin"),
+    ProfileKey.LINKEDIN: (
+        "linkedin",
+        "linkedin url",
+        "linkedin profile",
+        "profil linkedin",
+    ),
     ProfileKey.GITHUB: ("github", "github url", "profil github"),
     ProfileKey.SKILLS: (
         "skills",

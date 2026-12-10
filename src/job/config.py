@@ -1,5 +1,7 @@
 import os
+import re
 from dataclasses import dataclass
+from ipaddress import ip_address
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -37,26 +39,65 @@ def http_origin(url: str) -> str:
     return f"{parts.scheme}://{authority}{suffix}"
 
 
+def _local_endpoint(url: str) -> str:
+    origin = http_origin(url)
+    parts = urlsplit(url)
+    if parts.path not in ("", "/") or parts.query or parts.fragment:
+        raise ConfigError(
+            "Expected an Ollama origin without a path, query or fragment."
+        )
+    host = urlsplit(origin).hostname
+    if host == "localhost":
+        # Pin the address: never depend on name resolution for locality.
+        return origin.replace("://localhost", "://127.0.0.1")
+    try:
+        if host and "%" not in host and ip_address(host).is_loopback:
+            return origin
+    except ValueError:
+        pass
+    raise ConfigError("Remote Ollama is not supported. Use a loopback endpoint.")
+
+
+def _check_model(model: str) -> None:
+    if (
+        not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,199}", model)
+        or "://" in model
+        or model.casefold().endswith((":cloud", "-cloud"))
+    ):
+        raise ConfigError(
+            "Expected a local Ollama model name, not a cloud model or URL."
+        )
+
+
 @dataclass(frozen=True)
 class Settings:
     browser_executable: str | None = None
     ollama_url: str = "http://127.0.0.1:11434"
     ollama_model: str = "qwen2.5:7b"
+    reasoning_model_override: str | None = None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "ollama_url", _local_endpoint(self.ollama_url))
+        _check_model(self.ollama_model)
+        if self.reasoning_model_override is not None:
+            _check_model(self.reasoning_model_override)
+
+    @property
+    def reasoning_model(self) -> str:
+        return self.reasoning_model_override or self.ollama_model
 
     @classmethod
     def from_env(cls) -> "Settings":
         defaults = cls()
         endpoint = os.getenv("JOB_AGENT_OLLAMA_URL", defaults.ollama_url)
-        http_origin(endpoint)
-        if (
-            urlsplit(endpoint).hostname not in {"127.0.0.1", "::1"}
-            and os.getenv("JOB_AGENT_ALLOW_REMOTE_OLLAMA") != "1"
-        ):
-            raise ConfigError("Remote Ollama requires JOB_AGENT_ALLOW_REMOTE_OLLAMA=1.")
         model = os.getenv("JOB_AGENT_OLLAMA_MODEL", defaults.ollama_model).strip()
-        if not model:
-            raise ConfigError("JOB_AGENT_OLLAMA_MODEL cannot be empty.")
-        return cls(os.getenv("JOB_AGENT_BROWSER_EXECUTABLE") or None, endpoint, model)
+        override = os.getenv("JOB_AGENT_REASONING_MODEL")
+        return cls(
+            os.getenv("JOB_AGENT_BROWSER_EXECUTABLE") or None,
+            endpoint,
+            model,
+            override.strip() if override is not None else None,
+        )
 
 
 @dataclass(frozen=True)

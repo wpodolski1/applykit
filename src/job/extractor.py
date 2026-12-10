@@ -1,11 +1,14 @@
+import itertools
+import re
 import unicodedata
 from dataclasses import dataclass
 from typing import Literal, TypedDict, cast
-from uuid import uuid4
 
 from playwright.sync_api import ElementHandle, Error, Frame, Page
 
-from .browser import origin_or_none
+from .browser import frame_visible, origin_or_none
+from .form_scope import FORM_IN_SCOPE
+from .mapper import KEY_BY_LABEL, normalized
 from .schemas import FieldMetadata, Kind, Option
 
 # Shared with execution for live revalidation. References, URLs and native option
@@ -13,31 +16,108 @@ from .schemas import FieldMetadata, Kind, Option
 DESCRIBE = r"""
 el => {
     const cap = (text, size = 240) => (text || '').trim().slice(0, size);
-    const shown = node => !!node.getClientRects().length &&
-        !node.closest('[hidden], [inert], [aria-hidden=true]') &&
-        getComputedStyle(node).visibility === 'visible';
+    const hidden = '[hidden],[inert],[aria-hidden=true i]';
+    const shown = node => !node.closest(hidden) &&
+        node.checkVisibility({opacityProperty: true, visibilityProperty: true}) &&
+        Array.from(node.getClientRects()).some(r => r.width > 0 && r.height > 0);
+    const disabled = node => node.matches(':disabled,[readonly]') ||
+        !!node.closest('[aria-disabled=true i],[aria-readonly=true i]');
+    const controls = 'input,select,textarea,button,[contenteditable]:not([contenteditable=false]),' +
+        '[role=combobox],[role=listbox],[role=checkbox],[role=switch],[role=radio],[role=spinbutton],[role=textbox]';
+    // Read rendered text, never live control values, selected options, or hidden markup.
     const text = node => {
-        if (!node) return '';
-        const excluded = 'input,select,textarea,button,[role=combobox],[hidden],[aria-hidden=true]';
-        if (!node.querySelector(excluded)) return node.innerText || '';
-        const copy = node.cloneNode(true);
-        copy.querySelectorAll(excluded).forEach(child => child.remove());
-        return copy.textContent || '';
+        if (!node || !shown(node) || node.matches(controls)) return '';
+        let result = '';
+        const walker = document.createTreeWalker(node, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
+            acceptNode(child) {
+                if (child.nodeType === Node.TEXT_NODE) return NodeFilter.FILTER_ACCEPT;
+                return child.matches(`${controls},script,style,template,svg,${hidden}`) ||
+                    !child.checkVisibility({opacityProperty: true, visibilityProperty: true})
+                    ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_SKIP;
+            }
+        });
+        while (walker.nextNode()) {
+            const part = walker.currentNode.textContent.replace(/\s+/g, ' ').trim();
+            if (part) result += (result ? ' ' : '') + part;
+            if (result.length > 240) return result.slice(0, 241);
+        }
+        return result;
     };
-    const nativeName = node => cap(Array.from(node.labels || [], text).join(' '));
-    const name = node => {
-        const refs = (node.getAttribute('aria-labelledby') || '').trim().split(/\s+/, 8);
-        const labelled = refs.map(id => text(document.getElementById(id))).join(' ').trim();
-        return cap(labelled || node.getAttribute('aria-label') ||
-            nativeName(node) ||
-            node.getAttribute('title'));
+    const names = node => {
+        const refs = node.getAttribute('aria-labelledby');
+        const ids = refs?.trim().split(/\s+/) || [];
+        const parts = ids.slice(0, 8).map(id => {
+            if (!id) return '';
+            const matches = document.querySelectorAll(`#${CSS.escape(id)}`);
+            return matches.length === 1 ? text(matches[0]) : '';
+        });
+        const native = Array.from(node.labels || [], text);
+        const aria = node.getAttribute('aria-label')?.trim() || '';
+        const groups = [parts, [aria].filter(Boolean), native].filter(g => g.length);
+        const invalid = ids.length > 8 || new Set(ids).size !== ids.length ||
+            groups.some(g => g.some(t => !t || t.length > 160)) ||
+            (node.id && document.querySelectorAll(`#${CSS.escape(node.id)}`).length !== 1);
+        return {groups, native: cap(native.join(' ')), multiNative: native.length > 1, invalid: !!invalid};
     };
-    const form = el.form || el.closest('form');
+    // Only the caption of a local row, never text of a form or arbitrary ancestor.
+    // Allow one intervening input wrapper, as in <div><h6>...</h6><div><input>.
+    const nearby = node => {
+        const captions = [];
+        let shared = false;
+        const refs = (node.getAttribute('aria-labelledby') || '').trim().split(/\s+/);
+        // Responsive layouts may hide the heading and show exactly the same
+        // prompt as a placeholder. Never derive a name from hidden text alone.
+        const prompt = (node.getAttribute('placeholder') || '').trim();
+        const repeatsPrompt = item => prompt && item.nodeType === Node.ELEMENT_NODE &&
+            item.matches('h1,h2,h3,h4,h5,h6') && !item.childElementCount &&
+            item.textContent.trim() === prompt;
+        const caption = item => {
+            if (repeatsPrompt(item)) return prompt;
+            if (item.nodeType === Node.TEXT_NODE) return item.textContent.trim();
+            if (!item.matches('label,span,b,strong,p,div,h1,h2,h3,h4,h5,h6') ||
+                item.querySelector(`${controls},a,section,article,form`) ||
+                (item.matches('label') && item.control && item.control !== node) ||
+                (item.matches('label[for]') && item.control !== node)) return '';
+            return text(item);
+        };
+        let branch = node;
+        for (let depth = 0; depth < 2; depth++, branch = branch.parentElement) {
+            const row = branch.parentElement;
+            if (row?.matches('label') && row.control === node) continue;
+            if (!row?.matches('div,li,p,td,dd')) break;
+            const pieces = Array.from(row.childNodes).filter(item =>
+                item.nodeType === Node.TEXT_NODE ? item.textContent.trim() :
+                    item.nodeType === Node.ELEMENT_NODE && (shown(item) || repeatsPrompt(item)));
+            const before = pieces.slice(0, pieces.indexOf(branch));
+            if (!before.length) continue;
+            const titles = before.map(caption);
+            if (titles[0] && Array.from(row.querySelectorAll(controls)).filter(shown).length !== 1) {
+                shared = true;
+                break;
+            }
+            if (!titles.every(Boolean)) break;
+            for (const [i, item] of before.entries()) {
+                // Native/ARIA fragments are already composed by their association.
+                if (item.control !== node && !(item.id && refs.includes(item.id))) captions.push(titles[i]);
+            }
+            if (captions.length && pieces.at(-1) !== branch) shared = true;
+            break;
+        }
+        return {captions, shared};
+    };
+    const form = 'form' in el ? el.form : el.closest('form');
     const group = el.closest('fieldset');
-    const legend = cap(group?.querySelector(':scope > legend')?.innerText);
+    const legend = text(group?.querySelector(':scope > legend'));
     const radio = el.type === 'radio' && el.tagName === 'INPUT';
     const radios = radio && el.name ? Array.from(form?.elements || document.querySelectorAll('input[type=radio]'))
         .filter(node => node.type === 'radio' && node.name === el.name && node.form === el.form) : [el];
+    const own = names(el);
+    // Native labels on radios name *options*, not the group question.
+    const semantic = radio ? (legend ? [[legend]] : []) : own.groups;
+    const local = radio ? {captions: [], shared: false} : nearby(el);
+    const invalid = (radio ? radios.some(r => r.closest('fieldset') !== group) :
+        own.invalid || (local.shared && !semantic.length)) ||
+        ['placeholder', 'title', 'id', 'name'].some(a => (el.getAttribute(a) || '').length > 240);
     const role = el.getAttribute('role');
     const kind = role === 'combobox' ? 'combobox' : role ? 'unsupported' :
         el.tagName === 'TEXTAREA' ? 'textarea' : el.tagName === 'SELECT' ?
@@ -69,29 +149,37 @@ el => {
         .filter(node => node.form === form && ['submit', 'image'].includes(node.type))
         .slice(0, 41).map(node => node.formAction) : [];
     const description = (el.getAttribute('aria-describedby') || '').trim().split(/\s+/, 8)
-        .map(id => document.getElementById(id)?.innerText || '').join(' ');
+        .map(id => text(document.getElementById(id))).join(' ');
     return {
         connected: el.isConnected, primary: !radio || radios[0] === el,
-        label: (radio ? legend : '') || name(el), context: cap(`${legend} ${description}`),
-        nativeLabel: nativeName(el),
+        semantic, structural: local.captions, invalid, context: cap(`${legend} ${description}`),
+        multiNative: !radio && own.multiNative,
+        inScope: (FORM_IN_SCOPE)(el, form), nativeLabel: own.native,
         name: el.getAttribute('name'), elementId: el.id, effectiveOrigin: self.origin,
-        placeholder: cap(el.getAttribute('placeholder')),
+        placeholder: cap(el.getAttribute('placeholder')), title: cap(el.getAttribute('title')),
         kind, required: radios.some(node => node.required) || el.getAttribute('aria-required') === 'true',
-        disabled: el.matches(':disabled,[aria-disabled=true],[readonly]'), visible: shown(el),
+        disabled: disabled(el), visible: shown(el),
         destination: form?.action || null, alternates, widget,
-        options: Array.from(options).slice(0, 41).map(node => ({
-            label: radio ? name(node) : widget ? cap(node.getAttribute('aria-label') || node.innerText) : cap(node.label),
-            disabled: node.matches(':disabled,[aria-disabled=true]') || (radio && !shown(node)) ||
-                (!!widget && (!node.id || document.querySelectorAll(`#${CSS.escape(node.id)}`).length !== 1 ||
-                    !node.matches('div,li,span,button[type=button]') ||
-                    !!node.closest('a[href],label,[contenteditable=true],button:not([type=button])') ||
-                    !!node.querySelector('a,button,input,select,textarea,[contenteditable]') ||
-                    !['true', 'false'].includes(node.getAttribute('aria-selected')))),
-            value: widget ? node.id : node.value
-        }))
+        options: Array.from(options).slice(0, 41).map(node => {
+            const info = radio ? names(node) : null;
+            const labels = info?.groups.map(group => cap(group.join(' '))) || [];
+            return {
+                label: radio ? labels[0] || '' : widget ? cap(node.getAttribute('aria-label') || node.innerText) : cap(node.label),
+                disabled: disabled(node) || !!node.closest('optgroup[disabled]') ||
+                    (node.matches('option') && (!!node.closest(hidden) || getComputedStyle(node).display === 'none')) ||
+                    (widget?.open && !shown(node)) ||
+                    (radio && (!shown(node) || info.invalid || new Set(labels).size !== 1)) ||
+                    (!!widget && (!node.id || document.querySelectorAll(`#${CSS.escape(node.id)}`).length !== 1 ||
+                        !node.matches('div,li,span,button[type=button]') ||
+                        !!node.closest('a[href],label,[contenteditable=true],button:not([type=button])') ||
+                        !!node.querySelector('a,button,input,select,textarea,[contenteditable]') ||
+                        !['true', 'false'].includes(node.getAttribute('aria-selected')))),
+                value: widget ? node.id : node.value
+            };
+        })
     };
 }
-"""
+""".replace("FORM_IN_SCOPE", FORM_IN_SCOPE)
 
 CONTROLS = (
     "input:not([type=hidden i],[type=submit i],[type=button i],[type=reset i],[type=image i]),"
@@ -120,12 +208,15 @@ class Descriptor(TypedDict):
     connected: bool
     primary: bool
     label: str
+    labelSource: Literal["semantic", "structural", "hint", "ambiguous", "none"]
+    inScope: bool
     context: str
     nativeLabel: str
     name: str | None
     elementId: str
     effectiveOrigin: str
     placeholder: str
+    title: str
     kind: str
     required: bool
     disabled: bool
@@ -167,8 +258,81 @@ def clean_text(value: str) -> str:
     )[:160]
 
 
+def _hint(value: str) -> str:
+    # Emit only a known field name, never a placeholder example or opaque ID.
+    if not re.fullmatch(r"[\w\s-]+[:*]?", value.strip()):
+        return ""
+    if (plain := normalized(value)) in KEY_BY_LABEL:
+        return plain
+    words = normalized(re.sub(r"(?<=[a-z])(?=[A-Z])", " ", value))
+    return words if words in KEY_BY_LABEL else ""
+
+
+def _label(
+    groups: list[list[str]],
+    structural: list[str],
+    visible_hints: tuple[str, str],
+    identifiers: tuple[str, str],
+    multi_native: bool,
+    invalid: bool,
+) -> tuple[str, Literal["semantic", "structural", "hint", "ambiguous", "none"]]:
+    def meaning(text: str) -> str:
+        words = normalized(text)
+        key = KEY_BY_LABEL.get(words)
+        return key.value if key else words
+
+    semantic = []
+    for i, parts in enumerate(groups):
+        joined = " ".join(parts)
+        meanings = {meaning(part) for part in parts}
+        if len(meanings) == 1:
+            joined = parts[0]
+        elif (multi_native and i == len(groups) - 1) or any(
+            normalized(part) in KEY_BY_LABEL for part in parts
+        ):
+            # "Email" + "address" is fine; "Email" + "Phone" is not.
+            invalid |= normalized(joined) not in KEY_BY_LABEL
+        semantic.append(joined)
+    human = [(v, _hint(v)) for v in visible_hints if v.strip()]
+    evidence = [
+        *semantic,
+        *structural,
+        *(hint for _, hint in human if hint),
+        *(hint for v in identifiers if (hint := _hint(v))),
+    ]
+    if not semantic and evidence:
+        # A machine identifier must not override a different human-facing prompt.
+        chosen = evidence[0]
+        invalid |= any(
+            meaning(hint) != meaning(chosen)
+            if hint
+            else v.strip().casefold() != chosen.strip().casefold()
+            for v, hint in human
+        )
+    if (
+        invalid
+        or any(len(s) > 160 or not normalized(s) for s in evidence)
+        or len({meaning(s) for s in evidence}) > 1
+    ):
+        return "", "ambiguous"
+    if semantic:
+        return semantic[0], "semantic"
+    if structural:
+        return structural[0], "structural"
+    return (evidence[0], "hint") if evidence else ("", "none")
+
+
 def describe(control: ElementHandle) -> Descriptor:
-    return cast(Descriptor, control.evaluate(DESCRIBE))
+    data = control.evaluate(DESCRIBE)
+    data["label"], data["labelSource"] = _label(
+        data.pop("semantic"),
+        data.pop("structural"),
+        (data["placeholder"], data["title"]),
+        (data["name"] or "", data["elementId"]),
+        data.pop("multiNative"),
+        data.pop("invalid"),
+    )
+    return cast(Descriptor, data)
 
 
 def describe_options(field_id: str, data: Descriptor) -> tuple[Option, ...]:
@@ -197,13 +361,18 @@ def _controls(page_or_frame: Frame) -> list[ElementHandle]:
         array.dispose()
 
 
+_SNAPSHOT = itertools.count(1)
+
+
 def extract(page: Page) -> Snapshot:
-    prefix = uuid4().hex[:12]
+    prefix = f"s{next(_SNAPSHOT)}"
     top = origin_or_none(page.url)
     fields: list[Field] = []
     limited = len(page.frames) > MAX_FRAMES
     for frame in page.frames[:MAX_FRAMES]:
         try:
+            if not frame_visible(frame):
+                continue
             origin = origin_or_none(frame.url)
             controls = _controls(frame)
             limited |= len(controls) > MAX_FIELDS
@@ -211,7 +380,14 @@ def extract(page: Page) -> Snapshot:
                 if len(fields) == MAX_FIELDS:
                     return Snapshot(tuple(fields), limited=True)
                 data = describe(control)
-                if not data["primary"] or not data["connected"] or not data["visible"]:
+                # Styled checkboxes can have no hit box but a visible label.
+                # Report those, never write them, including through their label.
+                labelled_checkbox = data["kind"] == "checkbox" and data["nativeLabel"]
+                if (
+                    not data["primary"]
+                    or not data["connected"]
+                    or not (data["visible"] or labelled_checkbox)
+                ):
                     continue
                 kind = (
                     Kind(data["kind"])
@@ -225,7 +401,7 @@ def extract(page: Page) -> Snapshot:
                 metadata = FieldMetadata(
                     id=field_id,
                     label=clean_text(data["label"]),
-                    placeholder=clean_text(data["placeholder"]),
+                    placeholder=_hint(data["placeholder"]),
                     context=clean_text(data["context"]),
                     kind=kind,
                     required=data["required"],

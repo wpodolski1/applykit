@@ -4,7 +4,12 @@ from pathlib import Path
 
 from playwright.sync_api import Error, FilePayload, Page
 
-from .browser import NavigationGuard, has_application_barrier, origin_or_none
+from .browser import (
+    NavigationGuard,
+    frame_visible,
+    has_application_barrier,
+    origin_or_none,
+)
 from .config import ConfigError, LoadedProfile
 from .extractor import MAX_OPTIONS, Descriptor, describe, describe_options
 from .mapper import normalized
@@ -40,6 +45,7 @@ def _read_current(
         or origin_or_none(page.url) != field.top_origin
         or origin_or_none(frame.url) != field.frame_origin
         or frame != field.frame
+        or not frame_visible(frame)
     ):
         raise Rejected(
             "Field, options, or destination changed after inspection", Status.REVIEW

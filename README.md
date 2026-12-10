@@ -23,15 +23,23 @@ Only FAQ entries with `approved: true` are eligible for filling.
 | Environment variable | Purpose |
 | --- | --- |
 | `JOB_AGENT_BROWSER_EXECUTABLE` | Optional path to local Chromium. |
-| `JOB_AGENT_OLLAMA_URL` | Ollama endpoint, default `http://127.0.0.1:11434`. |
-| `JOB_AGENT_OLLAMA_MODEL` | Model name, default `qwen2.5:7b`. |
-| `JOB_AGENT_ALLOW_REMOTE_OLLAMA` | Set to `1` only to explicitly allow a non-loopback endpoint. |
+| `JOB_AGENT_OLLAMA_URL` | Loopback Ollama origin, default `http://127.0.0.1:11434`. |
+| `JOB_AGENT_OLLAMA_MODEL` | Baseline semantic mapper; existing default `qwen2.5:7b`. |
+| `JOB_AGENT_REASONING_MODEL` | Experimental contextual model. Unset: use the semantic model. |
 
 For semantic matching, install Ollama, start `ollama serve` if needed and run
 `ollama pull qwen2.5:7b` (or pull the configured model). Only eligible fields
 without an exact bilingual match are sent to Ollama. The request contains
 bounded field metadata and schema keys, not candidate answers or CV content.
 Provider errors leave those fields unresolved; exact matches still work.
+
+Both modes require a trusted local Ollama daemon. Remote endpoints (including
+the old remote override) and cloud models are not supported. `/api/show` must
+confirm local weights before the chat request. Do not proxy the daemon or retag
+models during a run. Configure `OLLAMA_NO_CLOUD=1` on the daemon for defense in
+depth. Choose installed local tags from `ollama list`; no source changes needed.
+Only one model is called per pass. Different configured models are released
+after use rather than deliberately kept resident together.
 
 ## Inspect and fill
 
@@ -49,6 +57,11 @@ Dry-run opens the URL in Chromium, reports recognized Polish and English field
 names and proposed profile keys, then closes the inspection browser. It does not
 change form values, open custom widgets, upload files or submit the application.
 Opening the URL itself still makes network requests.
+
+The report prints known field names from a local vocabulary. Other questions
+are identified by control type and scan number, not by quoting page text.
+Browser launch, navigation timeout, navigation failure and page-operation
+errors are reported separately without the URL or Playwright call log.
 
 Fill mode writes supported controls and uploads an explicitly approved CV
 to a recognized CV field. Supplying the URL authorizes its exact origin to
@@ -72,6 +85,111 @@ input; it is not reported as a selection.
 ApplyKit remaps new or changed fields once after filling. Later changes,
 unsupported widgets and authentication or browser challenges require manual
 handling.
+
+### How fields are identified
+
+ApplyKit looks for one identifiable recruitment form **per document**. A submit
+control must name a job application action in English or Polish; generic
+“Apply” or “Submit” needs an application-named form. Navigation, search,
+header/footer, detached controls and competing forms are not filling targets.
+Unmarked or multi-step forms without this evidence stay manual. On an initially
+empty or unrelated page, the first scan retries for up to two seconds while the
+application mounts; it does not click anything or wait for network idle.
+
+Label precedence is `aria-labelledby` (ordered references), `aria-label`, then
+explicit or wrapping native labels. A radio group's legend names the question,
+not its first option. Missing or conflicting associations are not resolved by
+letting a higher-priority guess win. A single local caption paired with one
+visible control, optionally across one wrapper, is weaker evidence. Finally,
+a known field alias in a placeholder, `name`, `id` or title can supply a hint.
+Indirect labels may propose only an exact local key for a text-like control:
+they never go to Ollama or authorize a checkbox, FAQ answer or upload. Hidden
+file inputs and custom-styled hidden radio inputs are not activated.
+A CSS-hidden heading corroborates a placeholder only if its plain text matches
+that prompt exactly in the same one-control row. A styled checkbox with a
+visible label but no visible input is reported for review, never activated.
+
+## Experimental grounded reasoning
+
+```sh
+uv run job-agent --dry-run --reasoning --profile examples/profile.example.yaml "APPLICATION_URL"
+```
+
+Without `--reasoning` the original deterministic → semantic key mapper remains
+available. With it, a LangGraph pass classifies fields and sends **only** eligible
+unresolved questions to the reasoning model. There is no semantic fallback. One
+batch of at most 12 questions per snapshot, no inference retries, 20 seconds for
+preflight and inference together. Fill mode can remap once on a changed snapshot.
+There is no checkpoint store, model tool, agent loop or model-generated browser action.
+
+The model selects an operation and evidence family, not a value or option.
+Python independently matches the **whole** question against supported predicates,
+resolves candidate facts, checks option compatibility, and routes only validated
+actions to the existing executor. Unsupported wording, conflicting labels,
+additional qualifiers, and indirect contextual questions stay manual. A form
+covered by a dry run can still yield no new contextual answers.
+
+- Use `country` for **current residence**, not nationality. Location and contract
+  questions can compare confirmed facts; `UoP`, `employment contract` and
+  `umowa o pracę` are equivalent. A different contract preference is not proof
+  of unwillingness. Work arrangement, schedule and skills support confirmed
+  membership; absence is not a negative answer. Availability, notice period
+  and language proficiency use explicit profile entries.
+- For contextual salary answers, bind the amount to **both** `compensation.basis`
+  (`gross` or `net`) and `compensation.contract_type`. Existing profiles still load.
+  The question must specify matching contract, currency, period and basis. No
+  conversion and no presumption that a Poland-based job pays in PLN.
+- Sponsorship and work authorization require an exact, explicitly approved FAQ.
+  They are never inferred from residence. Consent and declarations remain manual.
+- Open-ended answers are **drafts**, not fill actions. Local templates or excerpts
+  use only the selected confirmed skills, experience details or optional
+  `professional_interests`. No inferred motivation, tenure or achievements.
+  The reasoning engine does not ingest the job description. Add `--show-drafts`
+  to display private draft text in your terminal, then review and copy manually.
+  Without that flag the report shows the disposition and reason, not the answer.
+
+### Compare modes on fictional data
+
+```sh
+export JOB_AGENT_BROWSER_EXECUTABLE="$(command -v chromium)"  # if needed
+uv run python tools/evaluate.py          # frozen model transcripts; no Ollama
+uv run python tools/evaluate.py --live   # installed, configured local models
+uv run python tools/evaluate.py --live --verbose  # include per-question diagnostics
+```
+
+The evaluation fills a fresh copy of the same 15-control loopback fixture in
+each mode and scores **observed DOM values**, including eight controls that must
+stay untouched. Accuracy is correct/answered; coverage is correct/answerable.
+Incorrect and unsupported rates use all questions as denominator; unsupported
+means a write where abstention was required. Correct abstention is measured only
+on manual controls. The policy counter records input events on protected controls
+and submit events. Latency includes extraction, mapping, execution and refresh,
+not initial navigation. Calls are attempted model batches, not tokens or HTTP
+requests. Mocked transcripts deliberately include bad proposals to exercise the
+validators; their scores are not estimates of model performance.
+
+`--verbose` keeps one JSON object per mode and adds `question_details` and `batches`.
+Use it only on the built-in loopback fixture; the tool refuses detailed output
+if the validated fictional profile differs from the pinned evaluation profile.
+There is no production verbose flag or model-response log.
+
+Each question shows its fixture text, expected and observed answer (`null` =
+abstention), correctness, model proposals, and separate schema and deterministic
+validation verdicts. A `null` verdict means **not evaluated**, not failure.
+Schema validity applies to the whole response: one malformed item blocks even
+well-formed peers. `batches[].schema_issues` identifies offending fields and
+error locations; `unmatched_proposals` shows IDs that cannot be attributed to
+a question. Semantic mapping selects a key, not an operation. Direct answers
+have no model proposal. A validated draft is still never inserted.
+
+To compare reasoning models, keep `JOB_AGENT_OLLAMA_MODEL` fixed, select each
+installed tag via `JOB_AGENT_REASONING_MODEL`, and filter by the stable fixture
+`control_id` (snapshot field IDs change each run):
+
+```sh
+JOB_AGENT_REASONING_MODEL=gpt-oss:20b uv run python tools/evaluate.py --live --verbose |
+  jq -c 'select(.mode == "reasoning") | .question_details[] | select(.correct == false)'
+```
 
 ## Try the local fixture
 
@@ -103,4 +221,5 @@ uv run ruff format --check .
 
 Tests use visible Chromium, loopback-only fixtures and mocked Ollama responses.
 They do not require a live model, real candidate data or a recruitment account.
-No specific third-party recruitment platform has been verified.
+One Flix posting has been verified in **dry-run only**; see `plan.md` for the
+observed DOM and results. Live filling is not verified for any platform.

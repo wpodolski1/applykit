@@ -8,6 +8,7 @@ linkedin: https://example.invalid/ada-network
 github: https://example.invalid/ada-code
 programming_languages: [Python, Rust]
 skills: [pytest, PostgreSQL]
+professional_interests: [Software reliability]
 languages:
   - {name: Polish, proficiency: native}
   - {name: English, proficiency: C1}
@@ -20,7 +21,7 @@ experience:
 availability: Immediately
 notice_period: One month
 contract_type: Employment contract
-compensation: {amount: 15000, currency: PLN, period: month}
+compensation: {amount: 15000, currency: PLN, period: month, basis: gross, contract_type: Employment contract}
 work_arrangement: [remote, hybrid]
 employment_schedule: [full-time]
 cv: {path: cv.pdf, approved: false}
@@ -28,4 +29,8 @@ faq:
   eligible_to_work:
     question: Are you eligible to work in Poland?
     answer: true
+    approved: true
+  sponsorship_poland:
+    question: Do you require visa/residence sponsorship to be employed in Poland?
+    answer: false
     approved: true

@@ -5,9 +5,9 @@ from pathlib import Path
 
 from playwright.sync_api import Error
 
-from .browser import keep_open_for_review, open_application
+from .browser import ApplicationBrowserError, keep_open_for_review, open_application
 from .config import ConfigError, Settings, http_origin, load_profile
-from .ollama_mapping import suggest
+from .ollama_mapping import reason, suggest
 from .pipeline import print_report, run_form
 
 
@@ -34,7 +34,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--dry-run", action="store_true", help="inspect without filling or uploading"
     )
+    parser.add_argument(
+        "--reasoning",
+        action="store_true",
+        help="use grounded contextual reasoning instead of semantic key mapping",
+    )
+    parser.add_argument(
+        "--show-drafts",
+        action="store_true",
+        help="print private review-only draft text locally (requires --reasoning)",
+    )
     args = parser.parse_args(argv)
+    if args.show_drafts and not args.reasoning:
+        parser.error("--show-drafts requires --reasoning")
     try:
         initial_origin = http_origin(args.url)
         settings = Settings.from_env()
@@ -56,8 +68,10 @@ def main(argv: list[str] | None = None) -> int:
                     initial_origin,
                     dry=args.dry_run,
                     approve=approve_origin,
-                    semantic=partial(suggest, settings),
-                )
+                    semantic=None if args.reasoning else partial(suggest, settings),
+                    reasoning=partial(reason, settings) if args.reasoning else None,
+                ),
+                show_drafts=args.show_drafts,
             )
             if not args.dry_run:
                 print(
@@ -67,10 +81,10 @@ def main(argv: list[str] | None = None) -> int:
                 keep_open_for_review(page)
     except KeyboardInterrupt:
         return 130
+    except ApplicationBrowserError as error:
+        print(error, file=sys.stderr)
+        return 1
     except Error:
-        print(
-            "Browser unavailable or navigation failed. Check the URL and Chromium setup.",
-            file=sys.stderr,
-        )
+        print("Browser page operation failed.", file=sys.stderr)
         return 1
     return 0

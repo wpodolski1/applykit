@@ -32,6 +32,8 @@ class Compensation(StrictModel):
     amount: Annotated[float, Field(gt=0, allow_inf_nan=False)]
     currency: Annotated[str, StringConstraints(pattern=r"^[A-Z]{3}$")]
     period: Literal["hour", "month", "year"]
+    basis: Literal["gross", "net"] | None = None
+    contract_type: Text | None = None
 
 
 class CV(StrictModel):
@@ -56,6 +58,7 @@ class Candidate(StrictModel):
     github: Text | None = None
     programming_languages: list[Text] = Field(default_factory=list)
     skills: list[Text] = Field(default_factory=list)
+    professional_interests: list[Text] = Field(default_factory=list)
     languages: list[Language] = Field(default_factory=list)
     education: list[Education] = Field(default_factory=list)
     experience: list[Experience] = Field(default_factory=list)
@@ -206,3 +209,5 @@ class FieldResult(StrictModel):
     status: Status
     profile_key: str | None = None
     reason: str = ""
+    source: Literal["deterministic", "semantic", "contextual", "draft"] | None = None
+    draft: str | None = Field(default=None, exclude=True, repr=False)

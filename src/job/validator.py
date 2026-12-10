@@ -49,7 +49,7 @@ class Rejected(ValueError):
 
 CONSENT = re.compile(
     r"\b(?:consent|privacy|gdpr|marketing|newsletter|declaration|declare|acknowledge|"
-    r"terms|policy|agreement|agree|accept|waiver|rodo|zgod\w*|oświadcz\w*|"
+    r"terms|policy|agreement|agree|accept|waiver|certify|attest|swear|authorize|rodo|zgod\w*|oświadcz\w*|"
     r"akcept\w*|regulamin\w*|prywatno\w*|przetwarzan\w*|potwierdz\w*)\b"
 )
 CV_LABELS = {
@@ -63,6 +63,8 @@ CV_LABELS = {
     "życiorys",
 }
 CHOICE_ALIASES = {
+    "yes": {"tak"},
+    "no": {"nie"},
     "remote": {"zdalna", "zdalnie", "praca zdalna"},
     "hybrid": {"hybrydowa", "hybrydowo", "praca hybrydowa"},
     "onsite": {"on site", "stacjonarna", "stacjonarnie", "praca stacjonarna"},
@@ -107,6 +109,10 @@ def eligibility(field: Field) -> None:
         raise Rejected(
             "Control is outside the supported widget subset", Status.UNSUPPORTED
         )
+    if not data["inScope"]:
+        raise Rejected("Not in an identifiable application form", Status.REVIEW)
+    if data["labelSource"] == "ambiguous":
+        raise Rejected("Conflicting or ambiguous field labels", Status.REVIEW)
     if not meta.label or data["disabled"]:
         raise Rejected("Control is unlabelled, disabled or read-only", Status.REVIEW)
     text = " ".join(
@@ -114,12 +120,17 @@ def eligibility(field: Field) -> None:
             data["label"],
             data["context"],
             data["nativeLabel"],
-            data["name"] or "",
+            re.sub(r"(?<=[a-z])(?=[A-Z])", " ", data["name"] or ""),
+            re.sub(r"(?<=[a-z])(?=[A-Z])", " ", data["elementId"]),
+            data["title"],
+            data["placeholder"],
             *(option["label"] for option in data["options"]),
         )
     )
     if CONSENT.search(normalized(text)):
         raise Rejected("Consent and declarations are always manual", Status.REVIEW)
+    if not data["visible"]:
+        raise Rejected("Control is not visible for interaction", Status.REVIEW)
 
 
 def required_origins(field: Field) -> frozenset[str]:
@@ -188,10 +199,26 @@ def _faq_matches(profile: Candidate, field: Field, key: str) -> bool:
 
 
 def validate(
-    field: Field, proposal: MappingProposal | None, profile: LoadedProfile
+    field: Field,
+    proposal: MappingProposal | None,
+    profile: LoadedProfile,
+    *,
+    format_faq_boolean: bool = False,
 ) -> Action:
     eligibility(field)
     kind = field.metadata.kind
+    if field.descriptor["labelSource"] != "semantic":
+        exact = deterministic(field.metadata, profile.candidate)
+        if (
+            kind not in {Kind.TEXT, Kind.EMAIL, Kind.TEL, Kind.TEXTAREA}
+            or not exact
+            or not proposal
+            or exact.profile_key not in ProfileKey._value2member_map_
+            or exact.profile_key != proposal.profile_key
+        ):
+            raise Rejected(
+                "Indirect label needs an exact text-field match", Status.REVIEW
+            )
     if kind == Kind.FILE:
         if proposal or normalized(field.metadata.label) not in CV_LABELS:
             raise Rejected("Only a recognized CV field is eligible", Status.REVIEW)
@@ -221,6 +248,32 @@ def validate(
     value = resolve_value(profile.candidate, key)
     if value is None:
         raise Rejected("Profile value unavailable", Status.UNRESOLVED)
+    if (
+        format_faq_boolean
+        and faq
+        and isinstance(value, bool)
+        and kind
+        in {
+            Kind.SELECT,
+            Kind.RADIO,
+            Kind.TEXT,
+            Kind.TEXTAREA,
+        }
+    ):
+        value = "Yes" if value else "No"
+    return action_for_value(field, key, value, proposal.option_ids, faq=faq)
+
+
+def action_for_value(
+    field: Field,
+    key: str,
+    value: ProfileValue,
+    option_ids: tuple[str, ...] = (),
+    *,
+    faq: bool = False,
+) -> Action:
+    """Convert an already locally validated fact to a compatible control operation."""
+    kind = field.metadata.kind
     if kind == Kind.COMBOBOX:
         widget = field.descriptor["widget"]
         if not widget or isinstance(value, bool):
@@ -230,7 +283,7 @@ def validate(
                 not isinstance(value, str)
                 or "\n" in value
                 or "\r" in value
-                or proposal.option_ids
+                or option_ids
             ):
                 raise Rejected(
                     "Autocomplete requires one local search value and no preselected option"
@@ -240,17 +293,17 @@ def validate(
             raise Rejected(
                 "Dropdown options are not available without interaction", Status.REVIEW
             )
-        indices = choice_indices(field, value, proposal.option_ids)
+        indices = choice_indices(field, value, option_ids)
         return Action(field, Operation.COMBOBOX, WidgetSelection(value, indices), key)
     if kind in {Kind.SELECT, Kind.MULTI_SELECT, Kind.RADIO}:
-        indices = choice_indices(field, value, proposal.option_ids)
+        indices = choice_indices(field, value, option_ids)
         return Action(
             field,
             Operation.CHECK if kind == Kind.RADIO else Operation.SELECT,
             indices,
             key,
         )
-    if proposal.option_ids:
+    if option_ids:
         raise Rejected("Options are not supported for this control")
     if kind == Kind.CHECKBOX:
         if not (faq and isinstance(value, bool)):

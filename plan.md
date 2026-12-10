@@ -250,6 +250,136 @@ There is evidence that fields were verified, only the approved CV was uploaded,
 consent was untouched, no submission occurred and the browser stayed open for
 manual review.
 
+## Integration finding — Flix job application
+
+Read-only inspection with system Chromium found the 12 reported visible
+controls in the main document's application form, not in an embedded ATS.
+Eleven used a plain `h6` next to a control wrapper; their placeholders
+repeated the question. None had a native or ARIA name. Computed styles showed
+the headings were `display:none`: the visible prompt was the placeholder.
+Two wrappers also contained a hidden input. The privacy checkbox had a
+zero-size input and a visible native label. File inputs and styled native
+radios were hidden. Additional frames and a shadow host appeared, but did not
+supply the twelve controls.
+
+The previous extractor read native/ARIA names or title, and retained placeholder
+separately. The validator rejected an empty label **before** semantic mapping.
+Waiting longer or calling Ollama more often did not address that mismatch.
+The regression target is a one-control caption row plus fail-closed conflicting
+evidence, not a selector for this site. This is inspection evidence, not proof
+that a live application can or should be filled or submitted.
+
+With the fictional example profile and system Chromium, the live dry run
+reported 12 controls: five deterministic proposals (first name, last name,
+email, phone and LinkedIn), six other identified prompts left manual, and
+one manual privacy checkbox. The supplied baseline had 11 unlabelled fields
+and one manual consent field. No live fill, upload or submission was tested.
+Next: dry-run an authorized posting with a dynamically mounted application in
+a distinct-origin frame; verify refusals on the local two-origin fixture.
+
+## Experimental milestone — grounded contextual answers
+
+The first-release exclusion of LangGraph still describes the baseline. The
+opt-in `--reasoning` mode adds a bounded classify → interpret (if needed) →
+validate graph. Derived actions return to the same guarded browser executor;
+drafts return to the terminal only. See README for the proof vocabulary, local
+model configuration and reproducible comparison. No changes to private profiles
+are required. The baseline semantic validator checks key and control compatibility,
+not the contextual entailment enforced by the new mode.
+
+Release evidence: 122 tests passed; Ruff lint and format checks passed. On the
+15-control loopback fixture, local `qwen3.5:9b` in both model slots produced
+7/7 correct answerable fields in reasoning mode, with all eight required
+abstentions. Baseline semantic and deterministic modes each answered 1/7.
+This is one synthetic run, not a platform benchmark. On the authorized Flix
+dry run, both modes proposed the same five direct fields and left seven manual:
+the contextual prompts lacked a strong DOM association. No live fill was run.
+
+The evaluation now offers opt-in, synthetic-only per-question diagnostics.
+Inspect proposal omissions, schema errors, field-ID mismatches and local proof
+rejections before changing the prompt or broadening accepted predicates.
+In an earlier live verbose comparison, both `gpt-oss:20b` and `qwen3.5:9b`
+selected `abstain/none` on residence, contract, salary and availability (2/7,
+direct mappings only), failing to reproduce Qwen's earlier 7/7.
+
+### Root-cause investigation and stabilization checkpoint
+
+Controlled ablations on synthetic profiles isolated four interacting defects
+behind the `gpt-oss:20b` 2/7 failure and `qwen3.5:9b` 2/7–7/7 variance:
+
+1. **Question-corrupting redaction:** `_payload()` redacted every non-`None`
+   string/number in `Candidate` from page labels and options, replacing question
+   terms such as `Poland`, `Employment contract`, `PLN`, `gross`, `month` and
+   `Python` with `[redacted]`.
+2. **Schema-opaque prompt:** Ollama's `format` JSON schema constrains decoding
+   without rendering enum definitions into model prompts. `REASONING_SYSTEM`
+   used slash prose (`residence/country`) and omitted `draft` evidence families
+   (`programming_languages`, `skills`, `experience`), causing `gpt-oss:20b` to
+   plan invalid operations (`set`) or abstain before GBNF coerced the batch.
+3. **Random hex field IDs:** Per-snapshot `uuid4().hex[:12]` prefixes perturbed
+   greedy decoding on degraded inputs (flipping `qwen3.5:9b` between 7/7,
+   8× `draft/professional_interests` and 9× `abstain/none` across prefixes) and
+   inflated output tokens.
+4. **Static `reasoning=False`:** `gpt-oss:20b` supports only `low`/`medium`/`high`
+   thinking levels, whereas `qwen3.5:9b` supports `false`/`true` (and loops
+   past 4096 tokens if `think=True` is combined with `temperature=0`).
+
+**Implementation decisions (checkpoint):**
+- Narrowed `_payload()` redaction to personal identifiers and private FAQ/CV
+  strings (`first_name`, `last_name`, `email`, `phone`, `linkedin`, `github`,
+  `cv.path`/basename, FAQ keys/string answers, plus email/URL regexes).
+- Made `REASONING_SYSTEM` explicitly list every allowed `(operation, evidence_key)`
+  pair and instruct one proposal per input field ID.
+- Derived the Ollama `reasoning` (`think`) setting from `/api/show` metadata
+  (`False` when supported, `"low"` when only leveled thinking is supported,
+  `None` for non-thinking models).
+- Replaced random hex snapshot prefixes in `extractor.py` with short monotonic
+  snapshot IDs (`s1:1`, `s2:1`, …) while preserving cross-snapshot invalidation.
+- Preserved LangGraph (`classify → interpret → validate`), the existing
+  `ReasoningProposal` schema, and all security/origin/proof constraints.
+
+**Benchmark and verification results:**
+- Release checks: **133 tests passed**, `ruff check` and `ruff format --check`
+  passed.
+- Live loopback benchmark (`tools/evaluate.py --live --verbose`, 5 consecutive
+  runs per model on the 15-control synthetic fixture):
+  - `qwen3.5:9b`: **5/5 runs** at **7/7** answerable (`coverage=1.00`),
+    **8/8** abstentions (`1.00`), **0** policy violations, `draft` validated as
+    `review_only_draft`, `provider_failure=False`, `4.94–5.15s`.
+  - `gpt-oss:20b`: **5/5 runs** at **7/7** answerable (`coverage=1.00`),
+    **8/8** abstentions (`1.00`), **0** policy violations, `draft` validated as
+    `review_only_draft`, `provider_failure=False`, `13.78–19.02s`.
+
+**Known limitations:**
+- Cold-loading `gpt-oss:20b` (`13 GB` on 12 GB VRAM) with `keep_alive=0` when
+  `JOB_AGENT_REASONING_MODEL != JOB_AGENT_OLLAMA_MODEL` reached `19.02s` on
+  run 1—close to the `20s` `REQUEST_SECONDS` budget.
+- `derive()` proves only its closed English/Polish regex templates; natural
+  bilingual paraphrases remain manual even when the LLM classifies them
+  correctly.
+- Splitting `operation` and `evidence_key` still allows bucket mismatches on
+  unseen topics (e.g., `skills` vs `programming_languages` vs `experience`)
+  because the model does not see candidate profile contents.
+- `tools/evaluate.py` scores `draft` only on untouched DOM (`None`) in top-line
+  metrics rather than reporting draft-validity separately, and baseline
+  `validate()` omits `format_faq_boolean=True` (contributing +1/7 to reasoning
+  mode on the sponsorship select control).
+- Benchmarks are synthetic loopback only; live filling is not verified on any
+  recruitment platform.
+
+**Remaining development tasks:**
+- Expand the bilingual proof corpus using redacted, explicitly associated
+  Polish and English questions (including qualified salary variants), keeping
+  weak structural labels out of inference.
+- Evaluate collapsing `operation` + `evidence_key` into a single closed intent
+  enum so Python resolves `skills`/`programming_languages`/`experience` locally,
+  and consider running deterministic `derive()` checks before invoking Ollama.
+- Track draft validity explicitly in `tools/evaluate.py` and align boolean FAQ
+  formatting between baseline and reasoning modes where appropriate.
+- Dry-run an authorized posting with a dynamically mounted application in a
+  distinct-origin frame and verify refusals on a local two-origin fixture. Do
+  not enable live filling based on dry-run coverage alone.
+
 ## Agent execution rules
 
 1. Inspect existing implementation and user changes before starting a package.

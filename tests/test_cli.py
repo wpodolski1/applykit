@@ -6,8 +6,13 @@ import subprocess
 import sys
 from pathlib import Path
 from time import monotonic
+from unittest.mock import MagicMock
 
 import pytest
+from playwright.sync_api import Error
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
+
+from job import browser, cli
 
 
 def _read_until(process: subprocess.Popen[bytes], marker: bytes) -> str:
@@ -56,7 +61,7 @@ def test_cli_against_local_fixture(
         )
         assert completed.returncode == 0, completed.stderr
         out = completed.stdout
-        assert "W jakim mieście mieszkasz? → city: proposed" in out
+        assert "→ city: proposed" in out
         assert "CV: proposed" in out
         assert "verified" not in out
     else:
@@ -73,10 +78,10 @@ def test_cli_against_local_fixture(
                 )
                 assert process.poll() is None
                 assert "First name → first_name: verified" in out
-                assert "W jakim mieście mieszkasz? → city: verified" in out
+                assert "→ city: verified" in out
                 assert "CV: verified" in out
                 assert "Rodzaj umowy → contract_type: verified" in out
-                assert "Zgoda na przetwarzanie danych osobowych: manual review" in out
+                assert "Consent or declaration: manual review" in out
                 process.send_signal(signal.SIGINT)
                 process.communicate(timeout=5)
                 assert process.returncode == 130
@@ -94,3 +99,35 @@ def test_cli_against_local_fixture(
     assert "ada@example.invalid" not in payload
     assert "Kraków" not in payload
     assert "cv.pdf" not in payload
+
+
+@pytest.mark.parametrize(
+    ("stage", "exception", "diagnostic"),
+    [
+        ("launch", PlaywrightTimeoutError, "Browser launch failed"),
+        ("goto", PlaywrightTimeoutError, "Navigation timed out"),
+        ("goto", Error, "Navigation failed"),
+        ("inspect", PlaywrightTimeoutError, "Browser page operation failed"),
+    ],
+)
+def test_cli_sanitizes_browser_errors(
+    stage, exception, diagnostic, monkeypatch, capsys
+):
+    manager = MagicMock()
+    monkeypatch.setattr(browser, "sync_playwright", lambda: manager)
+    monkeypatch.setattr(cli, "load_profile", lambda path: object())
+    launch = manager.__enter__.return_value.chromium.launch
+    goto = launch.return_value.new_context.return_value.new_page.return_value.goto
+    inspect = MagicMock()
+    monkeypatch.setattr(cli, "run_form", inspect)
+    operation = {"launch": launch, "goto": goto, "inspect": inspect}[stage]
+    operation.side_effect = exception(
+        "https://example.invalid/private?token=secret /home/private/cv.pdf "
+        "ada@example.invalid"
+    )
+
+    assert cli.main(["https://example.invalid/private?token=secret", "--dry-run"]) == 1
+    captured = capsys.readouterr()
+    assert diagnostic in captured.err
+    for private in ("example.invalid", "token=secret", "/home/private", "cv.pdf"):
+        assert private not in captured.err + captured.out

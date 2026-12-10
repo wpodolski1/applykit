@@ -80,13 +80,42 @@ def test_approved_cv_rechecked_before_use(tmp_path):
         profile.cv_for_upload()
 
 
-def test_remote_inference_requires_explicit_opt_in(monkeypatch):
+@pytest.mark.parametrize("legacy_override", ["0", "1"])
+def test_remote_inference_cannot_be_enabled(monkeypatch, legacy_override):
     monkeypatch.setenv("JOB_AGENT_OLLAMA_URL", "https://example.invalid")
-    monkeypatch.delenv("JOB_AGENT_ALLOW_REMOTE_OLLAMA", raising=False)
+    monkeypatch.setenv("JOB_AGENT_ALLOW_REMOTE_OLLAMA", legacy_override)
     with pytest.raises(ConfigError, match="Remote Ollama"):
         Settings.from_env()
-    monkeypatch.setenv("JOB_AGENT_ALLOW_REMOTE_OLLAMA", "1")
-    assert Settings.from_env().ollama_url == "https://example.invalid"
+
+
+def test_local_models_inherit_or_override_without_changing_mapping(monkeypatch):
+    monkeypatch.setenv("JOB_AGENT_OLLAMA_URL", "http://localhost:11434/")
+    monkeypatch.setenv("JOB_AGENT_OLLAMA_MODEL", "fictional:4b")
+    monkeypatch.delenv("JOB_AGENT_REASONING_MODEL", raising=False)
+    settings = Settings.from_env()
+    assert settings.ollama_url == "http://127.0.0.1:11434"
+    assert settings.reasoning_model == settings.ollama_model == "fictional:4b"
+    monkeypatch.setenv("JOB_AGENT_REASONING_MODEL", "custom/other:1b")
+    settings = Settings.from_env()
+    assert settings.reasoning_model == "custom/other:1b"
+    assert settings.ollama_model == "fictional:4b"
+
+
+@pytest.mark.parametrize("var", ["JOB_AGENT_OLLAMA_MODEL", "JOB_AGENT_REASONING_MODEL"])
+@pytest.mark.parametrize("name", [" ", "test:CLOUD", "test:8b-cloud", "https://host"])
+def test_invalid_or_cloud_models_are_rejected(monkeypatch, var, name):
+    monkeypatch.setenv(var, name)
+    with pytest.raises(ConfigError, match="local Ollama model"):
+        Settings.from_env()
+
+
+@pytest.mark.parametrize(
+    "endpoint",
+    ["http://localhost.invalid", "http://user@localhost", "http://[::1]:11434/?key=x"],
+)
+def test_direct_settings_construction_cannot_bypass_locality(endpoint):
+    with pytest.raises(ConfigError):
+        Settings(ollama_url=endpoint)
 
 
 def test_origins_preserve_scheme_and_nondefault_port():
