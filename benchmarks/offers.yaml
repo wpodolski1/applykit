@@ -1,0 +1,48 @@
+offers:
+  - company: Flix
+    ats: custom
+    url: "https://flix.careers/job/?jobid=8980765002&gh_src=fc023d502#JobForm"
+
+  - company: unknown
+    ats: erecruiter
+    url: "https://system.erecruiter.pl/FormTemplates/RecruitmentForm.aspx?WebID=1df1792fc61e4fd0929c170d10779cdd&src=Linkedin"
+
+  - company: Commerzbank
+    ats: breezy
+    url: "https://commerzbank-poland.breezy.hr/p/47a9e5775d3001-data-scientist-with-german-sales-analytics-m-f-d?scr=LinkedIn"
+
+  - company: Accenture
+    ats: workday
+    url: "https://www.accenture.com/pl-en/careers/jobdetails?id=R00369768_en&src=LINKEDINJP"
+
+  - company: unknown
+    ats: techtree
+    url: "https://jobs.techtree.dev/job/01b14568-2848-48fd-9408-4f8d84b143a5/apply?application_source=linkedin"
+
+  - company: unknown
+    ats: erecruiter
+    url: "https://form.erecruiter.pl/form/ad0fc39e68a74ddbaae409e29195da60"
+
+  - company: Millennium
+    ats: cornerstone
+    url: "https://millenniumelearning.csod.com/ux/ats/careersite/2/home/requisition/8195?c=millenniumelearning&source=LinkedIn"
+
+  - company: Ten Square Games
+    ats: recruitee
+    url: "https://career.tensquaregames.com/o/junior-data-scientist-fmd/c/new?source=LinkedIn+Basic+Jobs"
+
+  - company: Chabre
+    ats: traffit
+    url: "https://chabre.traffit.com/public/form/a/6ae50e65183160025b32c6b80e569ec376595a35?source=linkedin.com"
+
+  - company: Aviva
+    ats: workday
+    url: "https://aviva.wd1.myworkdayjobs.com/external/job/Poland---Warsaw---ASEC/Data-Science-Analyst_R-175847"
+
+  - company: Aptiv
+    ats: workday
+    url: "https://aptiv.wd5.myworkdayjobs.com/en-US/APTIV_CAREERS/job/AI-ML-Engineer_J000702113"
+
+  - company: Darize
+    ats: unknown
+    url: "https://nofluffjobs.com/job/ai-engineer-data-scientist-darize-warszawa"

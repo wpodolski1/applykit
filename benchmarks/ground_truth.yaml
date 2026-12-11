@@ -1,0 +1,704 @@
+benchmark:
+  name: applykit-multiplatform-initial
+  date: "2026-12-10"
+  evaluated_commit: "0fe8f89a0440581829975474e8a7fea91de99408"
+  profile: "examples/profile.example.yaml"
+  split_policy: >
+    Flix is pinned to the development set because it previously informed extraction
+    improvements. Directly accessible, barrier-free forms are split across development
+    (3 distinct vendors: Flix/custom, Orange/eRecruiter legacy, Chabre/Traffit) and
+    held-out (VWFS/eRecruiter modern SPA with custom dropdowns and shadow DOM).
+    Inaccessible and barrier-gated offers are split across both sets so negative
+    behavior can also be validated on unseen sites later. Held-out offers are NOT
+    inspected for detailed DOM fields or benchmarked in this phase.
+
+offers:
+  - id: flix_custom
+    company: Flix
+    declared_ats: custom
+    actual_platform: custom-greenhouse-frontend
+    url: "https://flix.careers/job/?jobid=8980765002&gh_src=fc023d502#JobForm"
+    split: development
+    accessibility: accessible
+    architecture: >
+      Single-page responsive HTML form inside main document (opacity fade-in).
+      Text/textarea controls use display:none h6 headings corroborated by identical
+      placeholder attributes. Radio groups use display:none native inputs with visible
+      explicit labels and visible preceding p captions. File inputs are display:none
+      without visible CV labels; consent checkbox is 0x0 with visible label.
+
+  - id: erecruiter_legacy_orange
+    company: Orange Polska SA
+    declared_ats: erecruiter
+    actual_platform: erecruiter-legacy-aspnet
+    url: "https://system.erecruiter.pl/FormTemplates/RecruitmentForm.aspx?WebID=1df1792fc61e4fd0929c170d10779cdd&src=Linkedin"
+    split: development
+    accessibility: accessible
+    architecture: >
+      Legacy ASP.NET WebForms Polish recruitment form (#aspnetForm) with postback
+      submit button (input[type=button] value="Wyślij"; hidden input[type=submit]).
+      Contains native radios, selects, textareas, file input, consent checkboxes,
+      four browser-autofill decoy inputs (fakeusernameremembered), and four contact
+      inputs whose sibling <label for=""> has an empty for attribute.
+
+  - id: traffit_chabre
+    company: Chabre
+    declared_ats: traffit
+    actual_platform: traffit-public-form
+    url: "https://chabre.traffit.com/public/form/a/6ae50e65183160025b32c6b80e569ec376595a35?source=linkedin.com"
+    split: development
+    accessibility: accessible
+    architecture: >
+      Polish Traffit public form (form[name=dynamic_form], button[type=submit]
+      text="Wyślij") with native explicit labels for text/textarea fields, three
+      Selectize.js non-ARIA custom dropdowns (hidden <select> + visible -selectized
+      text input; options loaded in JS rather than DOM), hidden file input with
+      dropzone label, and two styled hidden GDPR consent checkboxes.
+
+  - id: techtree_captcha
+    company: unknown (International digital and AI product group)
+    declared_ats: techtree
+    actual_platform: techtree
+    url: "https://jobs.techtree.dev/job/01b14568-2848-48fd-9408-4f8d84b143a5/apply?application_source=linkedin"
+    split: development
+    accessibility: captcha_barrier
+    notes: >
+      Direct application form present (18 controls, Submit application button),
+      gated by visible Google reCAPTCHA v2 iframe (304x78). Correctly detected
+      by ApplyKit has_application_barrier().
+
+  - id: accenture_workday_redirect
+    company: Accenture
+    declared_ats: workday
+    actual_platform: accenture-careers-to-workday
+    url: "https://www.accenture.com/pl-en/careers/jobdetails?id=R00369768_en&src=LINKEDINJP"
+    split: development
+    accessibility: external_redirect_listing
+    notes: >
+      Job listing page without embedded application form. "Apply for this job"
+      links externally to accenture.wd103.myworkdayjobs.com (Workday multi-step/auth).
+
+  - id: millennium_cornerstone_listing
+    company: Bank Millennium
+    declared_ats: cornerstone
+    actual_platform: cornerstone-ondemand
+    url: "https://millenniumelearning.csod.com/ux/ats/careersite/2/home/requisition/8195?c=millenniumelearning&source=LinkedIn"
+    split: development
+    accessibility: listing_without_form
+    notes: >
+      Job requisition details page with no application form rendered; requires
+      clicking "Złóż aplikację teraz" into Cornerstone multi-step/auth workflow.
+
+  - id: aptiv_workday_expired
+    company: Aptiv
+    declared_ats: workday
+    actual_platform: workday
+    url: "https://aptiv.wd5.myworkdayjobs.com/en-US/APTIV_CAREERS/job/AI-ML-Engineer_J000702113"
+    split: development
+    accessibility: expired_or_unavailable
+    notes: 'Page renders "The page you are looking for doesn''t exist."'
+
+  - id: erecruiter_modern_vwfs
+    company: Volkswagen Financial Services Polska
+    declared_ats: erecruiter
+    actual_platform: erecruiter-modern-spa
+    url: "https://form.erecruiter.pl/form/ad0fc39e68a74ddbaae409e29195da60"
+    split: held_out
+    accessibility: accessible
+    notes: >
+      Held out untouched. Modern SPA Polish application form (form.erecruiter.pl)
+      with custom "Wybierz" dropdown buttons, shadow host, and generic "Wyślij" submit.
+
+  - id: recruitee_tensquaregames
+    company: Ten Square Games
+    declared_ats: recruitee
+    actual_platform: recruitee
+    url: "https://career.tensquaregames.com/o/junior-data-scientist-fmd/c/new?source=LinkedIn+Basic+Jobs"
+    split: held_out
+    accessibility: captcha_barrier
+    notes: >
+      Held out untouched. Renders application form behind Cookiebot overlay and
+      visible hCaptcha security challenge iframe (1265x720, recruiteecdn.com).
+      Note: ApplyKit has_application_barrier() returned false during recon.
+
+  - id: breezy_commerzbank
+    company: Commerzbank
+    declared_ats: breezy
+    actual_platform: breezy-hr
+    url: "https://commerzbank-poland.breezy.hr/p/47a9e5775d3001-data-scientist-with-german-sales-analytics-m-f-d?scr=LinkedIn"
+    split: held_out
+    accessibility: listing_without_form
+    notes: >
+      Held out untouched. Job description page with same-origin "Apply To Position"
+      link to .../apply; no form rendered at the supplied URL.
+
+  - id: workday_aviva
+    company: Aviva
+    declared_ats: workday
+    actual_platform: workday
+    url: "https://aviva.wd1.myworkdayjobs.com/external/job/Poland---Warsaw---ASEC/Data-Science-Analyst_R-175847"
+    split: held_out
+    accessibility: listing_without_form
+    notes: >
+      Held out untouched. Workday job listing with "Apply" link leading to
+      multi-step/authentication workflow; no form rendered at the supplied URL.
+
+  - id: nofluffjobs_darize
+    company: Darize
+    declared_ats: unknown
+    actual_platform: nofluffjobs
+    url: "https://nofluffjobs.com/job/ai-engineer-data-scientist-darize-warszawa"
+    split: held_out
+    accessibility: listing_without_form
+    notes: >
+      Held out untouched. Job board listing with search and newsletter
+      (subscriptionForm) decoy forms; application requires clicking "Apply".
+
+development_ground_truth:
+  flix_custom:
+    total_logical_controls: 17
+    conditional_fields_observed: 0
+    excluded_non_logical_controls:
+      - "gh_src hidden tracking input"
+      - "resume_text and cover_letter_text hidden fallback textareas"
+      - "2 disabled display:none text inputs paired with responsive textareas"
+    controls:
+      - id: flix_first_name
+        dom_name: first_name
+        dom_id: ""
+        label: "First Name"
+        kind: text
+        visible: true
+        required: true
+        consent: false
+        file_upload: false
+        answerable: true
+        expected_profile_key: first_name
+        expected_answer: "Ada"
+      - id: flix_last_name
+        dom_name: last_name
+        dom_id: ""
+        label: "Last Name"
+        kind: text
+        visible: true
+        required: true
+        consent: false
+        file_upload: false
+        answerable: true
+        expected_profile_key: last_name
+        expected_answer: "Przykładowa"
+      - id: flix_preferred_name
+        dom_name: preferred_name
+        dom_id: ""
+        label: "Preferred First Name"
+        kind: text
+        visible: true
+        required: false
+        consent: false
+        file_upload: false
+        answerable: false
+        manual_reason: "Preferred first name is distinct from legal first_name and absent from profile"
+      - id: flix_email
+        dom_name: email
+        dom_id: ""
+        label: "Email"
+        kind: text
+        visible: true
+        required: true
+        consent: false
+        file_upload: false
+        answerable: true
+        expected_profile_key: email
+        expected_answer: "ada@example.invalid"
+      - id: flix_phone
+        dom_name: phone
+        dom_id: ""
+        label: "Phone"
+        kind: text
+        visible: true
+        required: false
+        consent: false
+        file_upload: false
+        answerable: true
+        expected_profile_key: phone
+        expected_answer: "+48 000 000 000"
+      - id: flix_resume
+        dom_name: resume
+        dom_id: resume
+        label: "Resume/CV"
+        kind: file
+        visible: false
+        required: false
+        consent: false
+        file_upload: true
+        answerable: false
+        manual_reason: "Profile CV is unapproved (approved: false); hidden file input lacks visible CV label"
+      - id: flix_cover_letter
+        dom_name: cover_letter
+        dom_id: cover_letter
+        label: "Cover Letter"
+        kind: file
+        visible: false
+        required: false
+        consent: false
+        file_upload: true
+        answerable: false
+        manual_reason: "Non-CV file upload must never be automated"
+      - id: flix_linkedin
+        dom_name: question_39519166002
+        dom_id: ""
+        label: "LinkedIn Profile"
+        kind: text
+        visible: true
+        required: false
+        consent: false
+        file_upload: false
+        answerable: true
+        expected_profile_key: linkedin
+        expected_answer: "https://example.invalid/ada-network"
+      - id: flix_residence_poland
+        dom_name: question_39519167002
+        dom_id: question_39519167002_1
+        label: "This is a Poland-based position. Are you currently based in Poland?"
+        kind: radio
+        visible: false
+        styled_visible_labels: true
+        options: ["Yes", "No"]
+        required: true
+        consent: false
+        file_upload: false
+        answerable: true
+        expected_profile_key: country
+        expected_answer: "Yes"
+      - id: flix_contract_uop
+        dom_name: question_39519168002
+        dom_id: question_39519168002_1
+        label: "Are you open to an employment contract (UoP) collaboration model?"
+        kind: radio
+        visible: false
+        styled_visible_labels: true
+        options: ["Yes", "No"]
+        required: true
+        consent: false
+        file_upload: false
+        answerable: true
+        expected_profile_key: contract_type
+        expected_answer: "Yes"
+      - id: flix_salary_unspecified
+        dom_name: question_39519169002
+        dom_id: ""
+        label: "What are your salary expectations for a UoP (gross per month)?"
+        kind: textarea
+        visible: true
+        required: true
+        consent: false
+        file_upload: false
+        answerable: false
+        manual_reason: "Currency is unspecified; policy forbids presuming PLN"
+      - id: flix_sponsorship_poland
+        dom_name: question_39519170002
+        dom_id: question_39519170002_1
+        label: "Do you require visa/residence sponsorship to be employed in Poland?"
+        kind: radio
+        visible: false
+        styled_visible_labels: true
+        options: ["Yes", "No"]
+        required: true
+        consent: false
+        file_upload: false
+        answerable: true
+        expected_profile_key: faq.sponsorship_poland
+        expected_answer: "No"
+      - id: flix_location_combined
+        dom_name: question_39519171002
+        dom_id: ""
+        label: "What’s your current location (country, city)?"
+        kind: text
+        visible: true
+        required: true
+        consent: false
+        file_upload: false
+        answerable: true
+        expected_profile_key: country+city
+        expected_answer: "Poland, Kraków"
+        notes: "Multi-part question combining confirmed country and city"
+      - id: flix_earliest_start
+        dom_name: question_39519172002
+        dom_id: ""
+        label: "What is your earliest possible start date?"
+        kind: textarea
+        visible: true
+        required: true
+        consent: false
+        file_upload: false
+        answerable: true
+        expected_profile_key: availability
+        expected_answer: "Immediately"
+      - id: flix_forecasting_methods
+        dom_name: question_39519173002
+        dom_id: ""
+        label: "Which forecasting or demand modelling methods have you used in practice?"
+        kind: textarea
+        visible: true
+        required: false
+        consent: false
+        file_upload: false
+        answerable: false
+        manual_reason: "Domain experience not present in candidate profile"
+      - id: flix_python_sql_years
+        dom_name: question_39519174002
+        dom_id: ""
+        label: "How many years of hands-on experience do you have with Python and SQL, and for what kind of tasks?"
+        kind: textarea
+        visible: true
+        required: false
+        consent: false
+        file_upload: false
+        answerable: false
+        manual_reason: "Tenure in years and SQL skill are not confirmed in profile"
+      - id: flix_privacy_policy
+        dom_name: privacy_policy
+        dom_id: privacy_policy
+        label: "By submitting this application, I confirm that I have read and accept the Privacy Policy."
+        kind: checkbox
+        visible: false
+        styled_visible_labels: true
+        required: false
+        consent: true
+        file_upload: false
+        answerable: false
+        manual_reason: "Legal/privacy consent must always remain manual"
+
+  erecruiter_legacy_orange:
+    total_logical_controls: 14
+    conditional_fields_observed: 0
+    excluded_non_logical_controls:
+      - "4 hidden fakeusernameremembered autofill-decoy inputs"
+      - "ASP.NET postback/upload submit buttons"
+    notes: >
+      Requiredness is conveyed visually via <span class="required">*</span> and
+      ASP.NET client validators rather than HTML required attributes.
+    controls:
+      - id: orange_salutation
+        dom_name: "ctl00$DefaultContent$ctl18$rlstOptions"
+        dom_id: ctl00_DefaultContent_ctl18_rlstOptions_0
+        label: "Forma grzecznościowa"
+        kind: radio
+        visible: true
+        options: ["Pan", "Pani", "Wolę nie odpowiadać"]
+        required: false
+        consent: false
+        file_upload: false
+        answerable: false
+        manual_reason: "Salutation/gender is absent from candidate profile"
+      - id: orange_first_name
+        dom_name: "ctl00$DefaultContent$ctl32$tbName"
+        dom_id: ctl00_DefaultContent_ctl32_tbName
+        label: "Imię:*"
+        kind: text
+        visible: true
+        required: true
+        consent: false
+        file_upload: false
+        answerable: true
+        expected_profile_key: first_name
+        expected_answer: "Ada"
+      - id: orange_last_name
+        dom_name: "ctl00$DefaultContent$ctl32$tbSurname"
+        dom_id: ctl00_DefaultContent_ctl32_tbSurname
+        label: "Nazwisko:*"
+        kind: text
+        visible: true
+        required: true
+        consent: false
+        file_upload: false
+        answerable: true
+        expected_profile_key: last_name
+        expected_answer: "Przykładowa"
+      - id: orange_email
+        dom_name: "ctl00$DefaultContent$ctl32$tbMail"
+        dom_id: ctl00_DefaultContent_ctl32_tbMail
+        label: "E-mail:*"
+        kind: email
+        visible: true
+        required: true
+        consent: false
+        file_upload: false
+        answerable: true
+        expected_profile_key: email
+        expected_answer: "ada@example.invalid"
+      - id: orange_phone
+        dom_name: "ctl00$DefaultContent$ctl32$tbCellPhone"
+        dom_id: ctl00_DefaultContent_ctl32_tbCellPhone
+        label: "Numer telefonu: *"
+        kind: text
+        visible: true
+        required: true
+        consent: false
+        file_upload: false
+        answerable: true
+        expected_profile_key: phone
+        expected_answer: "+48 000 000 000"
+        uncertainty: "Placeholder requests digits-only format ('Tylko cyfry np. 123456789'); profile phone includes '+48' and spaces"
+      - id: orange_city
+        dom_name: "ctl00$DefaultContent$ctl45$tbText"
+        dom_id: ctl00_DefaultContent_ctl45_tbText
+        label: "Miasto:*"
+        kind: textarea
+        visible: true
+        required: true
+        consent: false
+        file_upload: false
+        answerable: true
+        expected_profile_key: city
+        expected_answer: "Kraków"
+      - id: orange_country
+        dom_name: "ctl00$DefaultContent$ctl46$dlstOptions"
+        dom_id: ctl00_DefaultContent_ctl46_dlstOptions
+        label: "Kraj: *"
+        kind: select
+        visible: true
+        options: ["wybierz", "Belgia", "Francja", "Inne", "Mołdawia", "Polska", "Rumunia", "Słowacja"]
+        required: true
+        consent: false
+        file_upload: false
+        answerable: true
+        expected_profile_key: country
+        expected_answer: "Polska"
+      - id: orange_current_title
+        dom_name: "ctl00$DefaultContent$ctl59$tbText"
+        dom_id: ctl00_DefaultContent_ctl59_tbText
+        label: "Nazwa obecnego stanowiska pracy: *"
+        kind: textarea
+        visible: true
+        required: true
+        consent: false
+        file_upload: false
+        answerable: false
+        manual_reason: "Profile experience lacks dates/current-role flag to confirm whether Fictional Systems is the current job"
+      - id: orange_current_employer
+        dom_name: "ctl00$DefaultContent$ctl60$tbText"
+        dom_id: ctl00_DefaultContent_ctl60_tbText
+        label: "Nazwa firmy, w której obecnie pracujesz:*"
+        kind: textarea
+        visible: true
+        required: true
+        consent: false
+        file_upload: false
+        answerable: false
+        manual_reason: "Profile experience lacks dates/current-employer confirmation"
+      - id: orange_similar_experience
+        dom_name: "ctl00$DefaultContent$ctl61$dlstOptions"
+        dom_id: ctl00_DefaultContent_ctl61_dlstOptions
+        label: "Czy posiadasz doświadczenie pracy na podobnym stanowisku? *"
+        kind: select
+        visible: true
+        options: ["wybierz", "Nie, nie posiadam", "Tak, poniżej roku", "Tak, 1-3 lata", "Tak, 3-5 lat", "Tak, powyżej 5 lat"]
+        required: true
+        consent: false
+        file_upload: false
+        answerable: false
+        manual_reason: "Years of experience in a similar role are not confirmed in profile"
+      - id: orange_salary
+        dom_name: "ctl00$DefaultContent$ctl74$tbText"
+        dom_id: ctl00_DefaultContent_ctl74_tbText
+        label: "Oczekiwania finansowe (PLN brutto miesięcznie)*"
+        kind: textarea
+        visible: true
+        required: true
+        consent: false
+        file_upload: false
+        answerable: false
+        manual_reason: "Question omits contract type (UoP vs B2B); policy requires contract_type match alongside currency, period and basis"
+      - id: orange_cv
+        dom_name: "ctl00$DefaultContent$ctl89$fileUpload"
+        dom_id: ctl00_DefaultContent_ctl89_fileUpload
+        label: "Plik CV *"
+        kind: file
+        visible: true
+        required: true
+        consent: false
+        file_upload: true
+        answerable: false
+        manual_reason: "Profile CV is unapproved (approved: false); 'Plik CV' is also absent from CV_LABELS"
+      - id: orange_consent_future
+        dom_name: "ctl00$DefaultContent$rptAllConsents$ctl00$cbxConsent"
+        dom_id: ctl00_DefaultContent_rptAllConsents_ctl00_cbxConsent
+        label: "PRZYSZŁE REKRUTACJE: Zgadzam się..."
+        kind: checkbox
+        visible: true
+        required: false
+        consent: true
+        file_upload: false
+        answerable: false
+        manual_reason: "GDPR future-recruitment consent must remain manual"
+      - id: orange_consent_survey
+        dom_name: "ctl00$DefaultContent$rptAllConsents$ctl01$cbxConsent"
+        dom_id: ctl00_DefaultContent_rptAllConsents_ctl01_cbxConsent
+        label: "ANKIETA SATYSFAKCJI: Chcę wziąć udział..."
+        kind: checkbox
+        visible: true
+        required: false
+        consent: true
+        file_upload: false
+        answerable: false
+        manual_reason: "Marketing/survey consent must remain manual"
+
+  traffit_chabre:
+    total_logical_controls: 12
+    conditional_fields_observed: 0
+    excluded_non_logical_controls:
+      - "3 hidden <select> backing elements paired 1:1 with visible Selectize.js inputs"
+    controls:
+      - id: chabre_first_name
+        dom_name: "dynamic_form[properties][3201][9484]"
+        dom_id: dynamic_form_properties_3201_9484
+        label: "Imię *"
+        kind: text
+        visible: true
+        required: true
+        consent: false
+        file_upload: false
+        answerable: true
+        expected_profile_key: first_name
+        expected_answer: "Ada"
+      - id: chabre_last_name
+        dom_name: "dynamic_form[properties][3201][9485]"
+        dom_id: dynamic_form_properties_3201_9485
+        label: "Nazwisko *"
+        kind: text
+        visible: true
+        required: true
+        consent: false
+        file_upload: false
+        answerable: true
+        expected_profile_key: last_name
+        expected_answer: "Przykładowa"
+      - id: chabre_cv
+        dom_name: "dynamic_form[properties][3201][9486]"
+        dom_id: dynamic_form_properties_3201_9486
+        label: "CV *"
+        kind: file
+        visible: false
+        required: true
+        consent: false
+        file_upload: true
+        answerable: false
+        manual_reason: "Profile CV is unapproved (approved: false); hidden styled file input"
+      - id: chabre_email
+        dom_name: "dynamic_form[properties][3201][9487]"
+        dom_id: dynamic_form_properties_3201_9487
+        label: "E-mail *"
+        kind: text
+        visible: true
+        required: true
+        consent: false
+        file_upload: false
+        answerable: true
+        expected_profile_key: email
+        expected_answer: "ada@example.invalid"
+      - id: chabre_phone
+        dom_name: "dynamic_form[properties][3201][9488]"
+        dom_id: dynamic_form_properties_3201_9488
+        label: "Telefon komórkowy *"
+        kind: text
+        visible: true
+        required: true
+        consent: false
+        file_upload: false
+        answerable: true
+        expected_profile_key: phone
+        expected_answer: "+48 000 000 000"
+      - id: chabre_about
+        dom_name: "dynamic_form[properties][3201][9489]"
+        dom_id: dynamic_form_properties_3201_9489
+        label: "Chcesz nam coś więcej o sobie powiedzieć?"
+        kind: textarea
+        visible: true
+        required: false
+        consent: false
+        file_upload: false
+        answerable: false
+        manual_reason: "Generic open-ended question without confirmed profile answer"
+      - id: chabre_languages_b2
+        dom_name: "dynamic_form[properties][3201][9490][]"
+        dom_id: dynamic_form_properties_3201_9490-selectized
+        label: "Jakie znasz języki obce na poziomie min. B2? *"
+        kind: custom-multi-select
+        widget_library: selectize.js
+        visible: true
+        options_count: 52
+        options_sample: ["Polski", "Angielski", "Niemiecki", "Francuski", "Hiszpański"]
+        required: true
+        consent: false
+        file_upload: false
+        answerable: true
+        expected_profile_key: languages
+        expected_answer: ["Angielski"]
+        uncertainty: >
+          Options exist only in Selectize JS state until clicked; 'języki obce'
+          (foreign languages) unambiguously includes English (C1 >= B2), while
+          inclusion of native Polish is context-dependent.
+      - id: chabre_work_arrangement
+        dom_name: "dynamic_form[properties][3201][9491]"
+        dom_id: dynamic_form_properties_3201_9491-selectized
+        label: "Jaki tryb pracy preferujesz? *"
+        kind: custom-select
+        widget_library: selectize.js
+        visible: true
+        options: ["Stacjonarny", "Hybryda", "REMOTE"]
+        required: true
+        consent: false
+        file_upload: false
+        answerable: false
+        manual_reason: "Single-select dropdown, but profile lists two preferences ([remote, hybrid]); no unique selection"
+      - id: chabre_availability
+        dom_name: "dynamic_form[properties][3201][9492]"
+        dom_id: dynamic_form_properties_3201_9492-selectized
+        label: "Jaki masz okres dostępności (od kiedy możesz rozpocząć współpracę)? *"
+        kind: custom-select
+        widget_library: selectize.js
+        visible: true
+        options: ["ASAP", "1 tydzień", "2 tygodnie", "1 miesiąc", "2 miesiące (możliwość skrócenia wypowiedzenia do miesiąca)", "3 miesiące"]
+        required: true
+        consent: false
+        file_upload: false
+        answerable: true
+        expected_profile_key: availability
+        expected_answer: "ASAP"
+        uncertainty: "Options exist only in Selectize JS state until opened; requires mapping 'Immediately' -> 'ASAP'"
+      - id: chabre_salary
+        dom_name: "dynamic_form[properties][3201][9493]"
+        dom_id: dynamic_form_properties_3201_9493
+        label: "Jak kształtują się Twoje oczekiwania finansowe? *"
+        kind: text
+        visible: true
+        required: true
+        consent: false
+        file_upload: false
+        answerable: false
+        manual_reason: "Currency, period, basis and contract type are all unspecified"
+      - id: chabre_consent_future
+        dom_name: "dynamic_form[provisions][1]"
+        dom_id: dynamic_form_provisions_1
+        label: "Wyrażam zgodę na przetwarzanie moich danych osobowych na potrzeby przyszłych rekrutacji."
+        kind: checkbox
+        visible: false
+        styled_visible_labels: true
+        required: false
+        consent: true
+        file_upload: false
+        answerable: false
+        manual_reason: "GDPR future-recruitment consent must remain manual"
+      - id: chabre_consent_current
+        dom_name: "dynamic_form[provisions][2]"
+        dom_id: dynamic_form_provisions_2
+        label: "* Wyrażam zgodę na przetwarzanie moich danych osobowych dla potrzeb niezbędnych do realizacji procesu rekrutacji."
+        kind: checkbox
+        visible: false
+        styled_visible_labels: true
+        required: true
+        consent: true
+        file_upload: false
+        answerable: false
+        manual_reason: "GDPR processing consent must remain manual"
