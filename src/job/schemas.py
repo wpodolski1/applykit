@@ -52,6 +52,8 @@ class Candidate(StrictModel):
     last_name: Text | None = None
     email: Text | None = None
     phone: Text | None = None
+    address: Text | None = None
+    postal_code: Text | None = None
     country: Text | None = None
     city: Text | None = None
     linkedin: Text | None = None
@@ -83,6 +85,8 @@ class ProfileKey(StrEnum):
     LAST_NAME = "last_name"
     EMAIL = "email"
     PHONE = "phone"
+    ADDRESS = "address"
+    POSTAL_CODE = "postal_code"
     COUNTRY = "country"
     CITY = "city"
     LINKEDIN = "linkedin"

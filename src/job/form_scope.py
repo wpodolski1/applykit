@@ -3,8 +3,8 @@
 FORM_IN_SCOPE = r"""
 (el, form) => {
     const ancillary = 'nav,header,footer,[role=navigation],[role=search],search';
-    if (!form || !form.contains(el) || el.closest(ancillary) ||
-        ('form' in el && el.form !== form)) return false;
+    if (el.closest(ancillary)) return false;
+    if (form && (!form.contains(el) || ('form' in el && el.form !== form))) return false;
     const hidden = '[hidden],[inert],[aria-hidden=true i]';
     const shown = node => !node.closest(hidden) &&
         node.checkVisibility({opacityProperty: true, visibilityProperty: true}) &&
@@ -13,7 +13,10 @@ FORM_IN_SCOPE = r"""
     const words = value => (value || '').replace(/([a-z])([A-Z])/g, '$1 $2')
         .toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
     const pad = value => ' ' + words(value) + ' ';
-    const hasFor = item => (item.getAttribute('for') || '').trim() !== '';
+    const hasBoundFor = item => {
+        const target = (item.getAttribute('for') || '').trim();
+        return target !== '' && !!document.getElementById(target);
+    };
     const controls = 'input,select,textarea,button,[contenteditable]:not([contenteditable=false]),' +
         '[role=combobox],[role=listbox],[role=checkbox],[role=switch],[role=radio],[role=spinbutton],[role=textbox]';
     const fieldControls = 'input:not([type=hidden i],[type=button i],[type=submit i],[type=reset i],[type=image i]),' +
@@ -37,6 +40,7 @@ FORM_IN_SCOPE = r"""
         }
         return result;
     };
+    const buttonVisibleLabel = b => tidy(b.tagName === 'INPUT' ? b.value : b.innerText);
     const buttonLabel = b => tidy(b.getAttribute('aria-label') ||
         (b.tagName === 'INPUT' ? b.value : b.innerText));
     const explicitSubmit = f => {
@@ -78,35 +82,44 @@ FORM_IN_SCOPE = r"""
             if (!item.matches('label,span,b,strong,p,div,h1,h2,h3,h4,h5,h6') ||
                 item.querySelector(`${controls},a,section,article,form`) ||
                 (item.matches('label') && item.control && item.control !== node) ||
-                (item.matches('label') && hasFor(item) && item.control !== node)) return '';
+                (item.matches('label') && hasBoundFor(item) && item.control !== node)) return '';
             return visibleText(item, 240);
         };
+        const isActive = c => shown(c) ||
+            (c.matches('input[type=radio],input[type=checkbox]') && Array.from(c.labels || []).some(shown));
         let branch = node;
-        for (let depth = 0; depth < 2 && branch?.parentElement; depth++, branch = branch.parentElement) {
+        for (let depth = 0; depth < 4 && branch?.parentElement; depth++, branch = branch.parentElement) {
             const row = branch.parentElement;
             if (row.matches('label') && row.control === node) continue;
             if (!row.matches('div,li,p,td,dd')) break;
-            const active = Array.from(row.querySelectorAll(controls)).filter(c =>
-                shown(c) || (c.matches('input[type=radio],input[type=checkbox]') && Array.from(c.labels || []).some(shown)));
+            const active = Array.from(row.querySelectorAll(controls)).filter(isActive);
             if (active.length !== 1) break;
             const pieces = Array.from(row.childNodes).filter(item =>
                 item.nodeType === Node.TEXT_NODE ? item.textContent.trim() :
                     item.nodeType === Node.ELEMENT_NODE && shown(item));
             const idx = pieces.indexOf(branch);
-            if (idx <= 0) continue;
+            if (idx < 0) break;
+            if (idx === 0) {
+                if (!row.matches('div')) break;
+                continue;
+            }
             const titles = pieces.slice(0, idx).map(caption).filter(Boolean);
             if (titles.length) return titles.join(' ');
+            break;
         }
         return '';
     };
-    const hasCandidateContacts = f => {
+    const contactSignals = (container, belongs) => {
         const emailControls = new Set();
-        const otherControls = new Set();
-        const inputs = f.querySelectorAll(
+        const firstControls = new Set();
+        const lastControls = new Set();
+        const fullNameControls = new Set();
+        const phoneControls = new Set();
+        const inputs = container.querySelectorAll(
             'input:not([type=hidden i],[type=submit i],[type=button i],[type=reset i],[type=image i],[type=checkbox i],[type=radio i],[type=file i]), textarea'
         );
         for (const c of inputs) {
-            if (c.form !== f || !shown(c) || c.matches(':disabled') || c.closest('[aria-disabled=true i]')) continue;
+            if (!belongs(c) || !shown(c) || c.matches(':disabled') || c.closest('[aria-disabled=true i]')) continue;
             const ac = tidy(c.getAttribute('autocomplete'));
             const labels = Array.from(c.labels || [], l => visibleText(l, 240)).filter(Boolean);
             const nearby = labels.length ? '' : rowCaption(c);
@@ -117,32 +130,45 @@ FORM_IN_SCOPE = r"""
             if (c.type === 'email' || ac.includes('email') || / (?:email|e mail) /u.test(cues)) {
                 emailControls.add(c);
             }
-            if (/(?:^| )(?:given-name|family-name|name)(?: |$)/.test(ac) ||
-                / (?:first name|last name|given name|family name|surname|full name|imię|imie|nazwisko) /u.test(cues)) {
-                otherControls.add(c);
+            if (/(?:^| )given-name(?: |$)/.test(ac) || / (?:first name|given name|imię|imie) /u.test(cues)) {
+                firstControls.add(c);
+            }
+            if (/(?:^| )family-name(?: |$)/.test(ac) || / (?:last name|family name|surname|nazwisko) /u.test(cues)) {
+                lastControls.add(c);
+            }
+            if (/(?:^| )name(?: |$)/.test(ac) || / (?:full name) /u.test(cues)) {
+                fullNameControls.add(c);
             }
             if (c.type === 'tel' || /(?:^| )tel(?:-[a-z]+)?(?: |$)/.test(ac) ||
                 / (?:phone|phone number|telephone|mobile|telefon|numer telefonu|telefon komórkowy) /u.test(cues)) {
-                otherControls.add(c);
+                phoneControls.add(c);
             }
         }
-        return Array.from(emailControls).some(e => Array.from(otherControls).some(o => o !== e));
+        const otherControls = new Set([...firstControls, ...lastControls, ...fullNameControls, ...phoneControls]);
+        const hasPair = Array.from(emailControls).some(e => Array.from(otherControls).some(o => o !== e));
+        const buckets = [emailControls, firstControls, lastControls, phoneControls].filter(s => s.size > 0).length;
+        const distinctCore = new Set([...emailControls, ...firstControls, ...lastControls, ...phoneControls]);
+        const hasThreeCoreIdentity = emailControls.size > 0 && buckets >= 3 && distinctCore.size >= 3;
+        return {hasPair, hasThreeCoreIdentity};
     };
+    const hasCandidateContacts = f => contactSignals(f, c => c.form === f).hasPair;
     const cvRe = / (?:cv|resume|résumé|curriculum vitae|życiorys|zyciorys) /u;
-    const hasCvUpload = f => {
-        for (const inp of f.querySelectorAll('input[type=file i]')) {
-            if (inp.form !== f || inp.closest(hidden)) continue;
+    const hasCvUpload = (container, belongs) => {
+        for (const inp of container.querySelectorAll('input[type=file i]')) {
+            if (!belongs(inp) || inp.closest('[inert]')) continue;
             const inpShown = shown(inp);
             const labels = Array.from(inp.labels || [], l => visibleText(l, 240)).filter(Boolean);
             let wrapperText = '';
-            let box = inp.parentElement;
-            for (let depth = 0; depth < 2 && box && box !== f; depth++, box = box.parentElement) {
-                if (!box.matches('div,li,p,td,dd,label')) break;
-                const others = Array.from(box.querySelectorAll(fieldControls))
-                    .some(c => c !== inp && (shown(c) || c.matches('input[type=file i]')));
-                if (others) break;
-                const txt = visibleText(box, 240);
-                if (txt) wrapperText = txt;
+            if (!inp.closest(hidden)) {
+                let box = inp.parentElement;
+                for (let depth = 0; depth < 2 && box && box !== container; depth++, box = box.parentElement) {
+                    if (!box.matches('div,li,p,td,dd,label')) break;
+                    const others = Array.from(box.querySelectorAll(fieldControls))
+                        .some(c => c !== inp && (shown(c) || c.matches('input[type=file i]')));
+                    if (others) break;
+                    const txt = visibleText(box, 240);
+                    if (txt) wrapperText = txt;
+                }
             }
             if (!inpShown && !labels.length && !wrapperText) continue;
             const cues = pad((inpShown
@@ -159,21 +185,21 @@ FORM_IN_SCOPE = r"""
         const lower = (txt || '').trim().toLowerCase();
         return lower.length > 0 && lower.length <= 600 && consentRe.test(lower) && recruitRe.test(lower);
     };
-    const hasRecruitmentConsent = f => {
-        for (const cb of f.querySelectorAll('input[type=checkbox i]')) {
-            if (cb.form !== f || cb.closest(hidden)) continue;
+    const hasRecruitmentConsent = (container, belongs) => {
+        for (const cb of container.querySelectorAll('input[type=checkbox i]')) {
+            if (!belongs(cb) || cb.closest(hidden)) continue;
             if (!(shown(cb) || Array.from(cb.labels || []).some(shown))) continue;
             const labels = Array.from(cb.labels || [], l => visibleText(l, 600)).filter(Boolean);
             if (labels.some(isRecruitConsent)) return true;
-            if (!labels.length && cb.parentElement && cb.parentElement !== f &&
+            if (!labels.length && cb.parentElement && cb.parentElement !== container &&
                 cb.parentElement.matches('div,li,p,td,dd,label')) {
                 const others = Array.from(cb.parentElement.querySelectorAll(fieldControls))
                     .some(c => c !== cb && shown(c));
                 if (!others && isRecruitConsent(visibleText(cb.parentElement, 600))) return true;
             }
         }
-        for (const block of f.querySelectorAll('p,small,label,span,div')) {
-            if (!shown(block) || block.querySelector('form')) continue;
+        for (const block of container.querySelectorAll('p,small,label,span,div')) {
+            if (!belongs(block) || !shown(block) || block.querySelector('form')) continue;
             const found = Array.from(block.querySelectorAll(controls));
             if (found.length > 1 || found.some(c => !c.matches('input[type=checkbox i]'))) continue;
             if (isRecruitConsent(visibleText(block, 600))) return true;
@@ -181,9 +207,57 @@ FORM_IN_SCOPE = r"""
         return false;
     };
     const corroboratedSubmit = f => !disqualified(f) && hasGenericSubmit(f) &&
-        hasCandidateContacts(f) && (hasCvUpload(f) || hasRecruitmentConsent(f));
+        hasCandidateContacts(f) && (hasCvUpload(f, c => c.form === f) || hasRecruitmentConsent(f, c => c.form === f));
     const recruitment = f => !f.closest(ancillary) && (explicitSubmit(f) || corroboratedSubmit(f));
-    return recruitment(form) &&
-        !Array.from(document.forms).some(other => other !== form && recruitment(other));
+    if (form) {
+        return recruitment(form) &&
+            !Array.from(document.forms).some(other => other !== form && recruitment(other));
+    }
+    if (Array.from(document.forms).some(recruitment)) return false;
+    const mains = Array.from(document.querySelectorAll('main,[role=main]'))
+        .filter(m => !m.closest(ancillary) && shown(m));
+    const topMains = mains.filter(m => !mains.some(other => other !== m && other.contains(m)));
+    if (topMains.length > 1) return false;
+    const root = topMains.length === 1 ? topMains[0] : document.body;
+    if (!root || !root.contains(el)) return false;
+    const belongs = node => root.contains(node) && !node.closest('form') && !node.closest(ancillary);
+    if (Array.from(root.querySelectorAll('input[type=password i]')).some(p => belongs(p) && shown(p))) {
+        return false;
+    }
+    if (Array.from(root.querySelectorAll('input[type=search i],[role=searchbox]')).some(s => belongs(s) && shown(s))) {
+        return false;
+    }
+    const searchCue = /(?:^| )(?:search|szukaj|wyszukaj|searchbox)(?: |$)/u;
+    if (Array.from(root.querySelectorAll('input:not([type=hidden i],[type=submit i],[type=button i],[type=reset i],[type=image i],[type=checkbox i],[type=radio i],[type=file i])'))
+        .some(c => belongs(c) && shown(c) && searchCue.test(pad([
+            c.getAttribute('name'), c.id, c.getAttribute('aria-label'), c.getAttribute('placeholder')
+        ].filter(Boolean).join(' '))))) {
+        return false;
+    }
+    for (let cur = el; cur && cur !== document.documentElement; cur = cur.parentElement) {
+        if (['id', 'name', 'aria-label'].some(attr => negForm.test(pad(cur.getAttribute(attr))))) {
+            return false;
+        }
+        if (cur === root) break;
+    }
+    const spaStepOnlyRe = /^(?:dalej|next|next step|continue|apply(?: now)?|aplikuj(?: teraz)?|(?:submit|send) (?:your |my |the )?(?:job )?application|wyślij (?:swoją )?aplikację)$/;
+    const spaGenericSubmitRe = /^(?:wyślij|send|submit)$/;
+    let hasStepOrApply = false;
+    let hasSubmit = false;
+    for (const b of root.querySelectorAll('button,input[type=submit i],input[type=button i]')) {
+        if (!belongs(b) || !shown(b)) continue;
+        const visLabel = buttonVisibleLabel(b);
+        const ariaLabel = tidy(b.getAttribute('aria-label'));
+        if (negButton.test(visLabel) || negButton.test(ariaLabel)) return false;
+        if (b.matches(':disabled') || b.closest('[aria-disabled=true i]')) continue;
+        if (spaStepOnlyRe.test(visLabel) || spaStepOnlyRe.test(ariaLabel)) hasStepOrApply = true;
+        if (spaGenericSubmitRe.test(visLabel) || spaGenericSubmitRe.test(ariaLabel)) hasSubmit = true;
+    }
+    if (!hasStepOrApply && !hasSubmit) return false;
+    const signals = contactSignals(root, belongs);
+    const hasCv = hasCvUpload(root, belongs);
+    const hasConsent = hasRecruitmentConsent(root, belongs);
+    return (signals.hasPair && (hasCv || hasConsent)) ||
+        (signals.hasThreeCoreIdentity && hasStepOrApply);
 }
 """

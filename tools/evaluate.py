@@ -191,7 +191,7 @@ class Batch:
 def require_synthetic(candidate: Candidate) -> None:
     # Pin the complete validated fictional profile, not just its filename.
     digest = sha256(candidate.model_dump_json().encode()).hexdigest()
-    if digest != "8e0a64618de62329e1d2d6fa36ef1502331ae318f569eb7cc0902d4f87c1dc18":
+    if digest != "474add9c62c862e751162b93fc4699e09e0cee9719bbe082f17f74875b474876":
         raise ValueError(
             "Verbose diagnostics require the unmodified synthetic evaluation profile"
         )

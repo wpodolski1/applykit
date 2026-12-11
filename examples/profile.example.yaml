@@ -2,6 +2,9 @@ first_name: Ada
 last_name: Przykładowa
 email: ada@example.invalid
 phone: "+48 000 000 000"
+# Optional street address fields (leave omitted if you prefer not to autofill them):
+# address: "ul. Przykładowa 10"
+# postal_code: "30-001"
 country: Poland
 city: Kraków
 linkedin: https://example.invalid/ada-network
