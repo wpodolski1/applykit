@@ -59,6 +59,8 @@ def test_polish_cv_labels_upload_only_when_approved_and_non_cv_rejected(
     page.set_content("""<form>
         <label>Plik CV *<input id="cv1" type="file"></label>
         <label>Załącz plik CV<input id="cv2" type="file"></label>
+        <label>Prześlij życiorys/CV<input id="cv3" type="file"></label>
+        <label>Życiorys/CV<input id="cv4" type="file"></label>
         <label>Załącz plik<input id="other1" type="file"></label>
         <label>List motywacyjny<input id="other2" type="file"></label>
         <label>Cover Letter<input id="other3" type="file"></label>
@@ -67,7 +69,7 @@ def test_polish_cv_labels_upload_only_when_approved_and_non_cv_rejected(
         </form>""")
     unapproved = load_profile(Path("examples/profile.example.yaml"))
     by_id = {f.descriptor["elementId"]: f for f in extract(page).fields}
-    for cv_id in ("cv1", "cv2"):
+    for cv_id in ("cv1", "cv2", "cv3", "cv4"):
         action = validate(by_id[cv_id], None, approved_profile)
         assert action.operation == Operation.UPLOAD
         with pytest.raises(Rejected, match="No explicitly approved CV") as failure:

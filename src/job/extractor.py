@@ -43,31 +43,57 @@ el => {
         }
         return result;
     };
+    const errorIdRe = /(?:^|[-_.])(?:error|err|errormsg|validation|invalid)(?:$|[-_.]\d*$)/i;
+    const isErrorOnlyRef = id => {
+        if (!id) return false;
+        const matches = document.querySelectorAll(`#${CSS.escape(id)}`);
+        if (matches.length > 1) return false;
+        if (matches.length === 0) return errorIdRe.test(id);
+        const target = matches[0];
+        if (text(target)) return false;
+        const cls = typeof target.className === 'string' ? target.className : '';
+        return errorIdRe.test(id) || target.getAttribute('role') === 'alert' ||
+            target.hasAttribute('aria-live') ||
+            /(?:^|[-_\s])(?:error|invalid|validation)(?:$|[-_\s])/i.test(cls);
+    };
     const names = node => {
-        const refs = node.getAttribute('aria-labelledby');
-        const ids = refs?.trim().split(/\s+/) || [];
+        const refs = (node.getAttribute('aria-labelledby') || '').trim();
+        const ids = refs ? refs.split(/\s+/) : [];
         const parts = ids.slice(0, 8).map(id => {
-            if (!id) return '';
             const matches = document.querySelectorAll(`#${CSS.escape(id)}`);
             return matches.length === 1 ? text(matches[0]) : '';
         });
+        const badIdCount = ids.length > 8 || new Set(ids).size !== ids.length;
+        const errorOnlyLabelledBy = !badIdCount && ids.length > 0 &&
+            parts.every(t => !t) && ids.every(isErrorOnlyRef);
         const native = Array.from(node.labels || [], text);
         const aria = node.getAttribute('aria-label')?.trim() || '';
         const groups = [parts, [aria].filter(Boolean), native].filter(g => g.length);
-        const invalid = ids.length > 8 || new Set(ids).size !== ids.length ||
-            groups.some(g => g.some(t => !t)) ||
-            (node.id && document.querySelectorAll(`#${CSS.escape(node.id)}`).length !== 1);
+        const nonRefGroups = [[aria].filter(Boolean), native].filter(g => g.length);
+        const dupOwnId = !!(node.id && document.querySelectorAll(`#${CSS.escape(node.id)}`).length !== 1);
+        const otherInvalid = badIdCount || dupOwnId || nonRefGroups.some(g => g.some(t => !t));
+        const invalid = otherInvalid || groups.some(g => g.some(t => !t));
         const overlong = groups.some(g => g.some(t => t.length > 160));
-        return {groups, native: cap(native.join(' ')), multiNative: native.length > 1, invalid: !!invalid, overlong: !!overlong};
+        return {
+            groups, nonRefGroups, native: cap(native.join(' ')),
+            multiNative: native.length > 1, invalid: !!invalid, otherInvalid: !!otherInvalid,
+            errorOnlyLabelledBy, overlong: !!overlong,
+        };
     };
-    const hasFor = item => (item.getAttribute('for') || '').trim() !== '';
+    const hasBoundFor = item => {
+        const target = (item.getAttribute('for') || '').trim();
+        return target !== '' && !!document.getElementById(target);
+    };
     // Only the caption of a local row, never text of a form or arbitrary ancestor.
-    // Allow one intervening input wrapper, as in <div><h6>...</h6><div><input>.
+    // Allow up to 3 single-control wrapper <div>s, as in <div><label>...</label><div><div class="with-icons"><input>.
     const nearby = node => {
         const captions = [];
         let shared = false;
         let corroborated = false;
-        const refs = (node.getAttribute('aria-labelledby') || '').trim().split(/\s+/);
+        let fromLabel = false;
+        let trailingText = false;
+        const refsRaw = (node.getAttribute('aria-labelledby') || '').trim();
+        const refs = refsRaw ? refsRaw.split(/\s+/) : [];
         // Responsive layouts may hide the heading and show exactly the same
         // prompt as a placeholder. Never derive a name from hidden text alone.
         const prompt = (node.getAttribute('placeholder') || '').trim();
@@ -80,21 +106,31 @@ el => {
             if (!item.matches('label,span,b,strong,p,div,h1,h2,h3,h4,h5,h6') ||
                 item.querySelector(`${controls},a,section,article,form`) ||
                 (item.matches('label') && item.control && item.control !== node) ||
-                (item.matches('label') && hasFor(item) && item.control !== node)) return '';
+                (item.matches('label') && hasBoundFor(item) && item.control !== node)) return '';
             return text(item);
         };
         const isActiveControl = c => shown(c) ||
             (c.matches('input[type=radio],input[type=checkbox]') && Array.from(c.labels || []).some(shown));
         let branch = node;
-        for (let depth = 0; depth < 2; depth++, branch = branch.parentElement) {
+        for (let depth = 0; depth < 4 && branch?.parentElement; depth++, branch = branch.parentElement) {
             const row = branch.parentElement;
-            if (row?.matches('label') && row.control === node) continue;
-            if (!row?.matches('div,li,p,td,dd')) break;
+            if (row.matches('label') && row.control === node) continue;
+            if (!row.matches('div,li,p,td,dd')) break;
             const pieces = Array.from(row.childNodes).filter(item =>
                 item.nodeType === Node.TEXT_NODE ? item.textContent.trim() :
                     item.nodeType === Node.ELEMENT_NODE && (shown(item) || repeatsPrompt(item)));
-            const before = pieces.slice(0, pieces.indexOf(branch));
-            if (!before.length) continue;
+            const idx = pieces.indexOf(branch);
+            if (idx < 0) break;
+            const before = pieces.slice(0, idx);
+            if (!before.length) {
+                if (!row.matches('div')) break;
+                if (Array.from(row.querySelectorAll(controls)).filter(isActiveControl).length > 1) break;
+                if (pieces.slice(idx + 1).some(p =>
+                    p.nodeType === Node.TEXT_NODE ? p.textContent.trim() : text(p))) {
+                    trailingText = true;
+                }
+                continue;
+            }
             const titles = before.map(caption);
             if (titles[0] && Array.from(row.querySelectorAll(controls)).filter(isActiveControl).length !== 1) {
                 shared = true;
@@ -105,7 +141,9 @@ el => {
                 // Native/ARIA fragments are already composed by their association.
                 if (item.control !== node && !(item.id && refs.includes(item.id))) captions.push(titles[i]);
             }
-            if (captions.length && pieces.at(-1) !== branch) shared = true;
+            if (captions.length && (pieces.at(-1) !== branch || trailingText)) shared = true;
+            fromLabel = !shared && captions.length === 1 && before.length === 1 &&
+                before[0].nodeType === Node.ELEMENT_NODE && before[0].matches('label');
             if (!shared && captions.length === 1 && prompt &&
                 captions[0].replace(/\s+/g, ' ').trim().toLowerCase() ===
                 prompt.replace(/\s+/g, ' ').trim().toLowerCase()) {
@@ -113,7 +151,7 @@ el => {
             }
             break;
         }
-        return {captions, shared, corroborated};
+        return {captions, shared, corroborated, fromLabel};
     };
     const styledRadioLabel = node => {
         if (node.tagName !== 'INPUT' || node.type !== 'radio' || node.closest(hidden)) return null;
@@ -162,7 +200,7 @@ el => {
             if (item.nodeType === Node.TEXT_NODE) return item.textContent.trim();
             if (!item.matches('p,span,b,strong,div,h1,h2,h3,h4,h5,h6,label') ||
                 item.querySelector(`${controls},a,section,article,form`) ||
-                (item.matches('label') && (item.control || hasFor(item)))) return '';
+                (item.matches('label') && (item.control || hasBoundFor(item)))) return '';
             return text(item);
         };
         const extractBefore = (container, firstIdx, lastIdx, pieces) => {
@@ -227,10 +265,15 @@ el => {
         radios.every(node => !!styledRadioLabel(node));
     const own = names(el);
     // Native labels on radios name *options*, not the group question.
-    const semantic = radio ? (legend ? [[legend]] : []) : own.groups;
-    const local = radio ? (legend ? {captions: [], shared: false, corroborated: false} : nearbyRadio(radios)) : nearby(el);
+    const local = radio ? (legend ? {captions: [], shared: false, corroborated: false, fromLabel: false} : nearbyRadio(radios)) : nearby(el);
+    const ignoreErrorRefs = !radio && own.errorOnlyLabelledBy && !own.otherInvalid &&
+        ((local.fromLabel && !local.shared && local.captions.length === 1) ||
+            (!own.multiNative && !!own.native));
+    const ownGroups = ignoreErrorRefs ? own.nonRefGroups : own.groups;
+    const ownInvalid = ignoreErrorRefs ? own.otherInvalid : own.invalid;
+    const semantic = radio ? (legend ? [[legend]] : []) : ownGroups;
     const invalid = (radio ? radios.some(r => r.closest('fieldset') !== group) || (local.shared && !semantic.length) :
-        own.invalid || (local.shared && !semantic.length)) ||
+        ownInvalid || (local.shared && !semantic.length)) ||
         ['placeholder', 'title', 'id', 'name'].some(a => (el.getAttribute(a) || '').length > 240);
     const role = el.getAttribute('role');
     const fieldControls = 'input:not([type=hidden i],[type=button i],[type=submit i],[type=reset i],[type=image i]),' +
@@ -296,19 +339,21 @@ el => {
     const alternates = form ? Array.from(document.querySelectorAll('button[formaction],input[formaction]'))
         .filter(node => node.form === form && ['submit', 'image'].includes(node.type))
         .slice(0, 41).map(node => node.formAction) : [];
-    const description = (el.getAttribute('aria-describedby') || '').trim().split(/\s+/, 8)
+    const descRaw = (el.getAttribute('aria-describedby') || '').trim();
+    const description = (descRaw ? descRaw.split(/\s+/, 8) : [])
         .map(id => text(document.getElementById(id))).join(' ');
+    const inScope = (FORM_IN_SCOPE)(el, form);
     return {
         connected: el.isConnected, primary: !radio || radios[0] === el,
         semantic, structural: local.captions, corroborated: local.corroborated,
         styledRadio, labelledFile, invalid, overlong: !radio && own.overlong, context: cap(`${legend} ${description}`),
         multiNative: !radio && own.multiNative,
-        inScope: (FORM_IN_SCOPE)(el, form), nativeLabel: own.native,
+        inScope, nativeLabel: own.native,
         name: el.getAttribute('name'), elementId: el.id, effectiveOrigin: self.origin,
         placeholder: cap(el.getAttribute('placeholder')), title: cap(el.getAttribute('title')),
         kind, required: radios.some(node => node.required) || el.getAttribute('aria-required') === 'true',
         disabled: disabled(el), visible: shown(el) || styledRadio,
-        destination: form?.action || null, alternates, widget,
+        destination: form ? (form.action || null) : (inScope ? self.location.href : null), alternates, widget,
         options: Array.from(options).slice(0, 41).map(node => {
             const info = radio ? names(node) : null;
             const labels = info?.groups.map(group => cap(group.join(' '))) || [];

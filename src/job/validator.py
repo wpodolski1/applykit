@@ -58,6 +58,8 @@ CV_LABELS = {
     "plik cv",
     "załącz plik cv",
     "życiorys",
+    "życiorys cv",
+    "prześlij życiorys cv",
 }
 CHOICE_ALIASES = {
     "yes": {"tak"},
@@ -77,6 +79,8 @@ DIRECT_CONTACT = frozenset(
         ProfileKey.LAST_NAME,
         ProfileKey.EMAIL,
         ProfileKey.PHONE,
+        ProfileKey.ADDRESS,
+        ProfileKey.POSTAL_CODE,
     }
 )
 

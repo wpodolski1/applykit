@@ -322,6 +322,7 @@ def test_empty_for_attribute_acts_as_unbound_caption_while_foreign_for_stays_ign
             <input type="radio" id="r2" name="salutation"><label for="r2">Pani</label>
           </div>
         </div>
+        <div><input id="other" type="text" aria-label="Other"></div>
         <div><label for="other">First name</label><input id="foreign_for"></div>
         <div><label for="">First name</label><input id="multi_a"><input id="multi_b"></div>
         <div><label for="">City</label><input id="trailing"><span>Extra note</span></div>
@@ -481,3 +482,95 @@ def test_labelled_hidden_file_inputs_extracted_as_non_visible_while_unlabelled_o
         by_id["f_wrap"].metadata.label,
         by_id["f_wrap"].descriptor["labelSource"],
     ) == ("Upload CV", "semantic")
+
+
+def test_empty_aria_labelledby_dangling_for_three_level_wrappers_and_error_only_refs(
+    page,
+):
+    page.set_content("""<form>
+        <label class="p-file-upload" for="resumeFileUpload">
+          <input name="resumeFileUpload" id="resumeFileUpload" type="file"
+                 aria-label="" aria-labelledby="" aria-hidden="true" style="display:none">
+          <span role="button">Prześlij życiorys/CV</span>
+        </label>
+        <label for="ws_cv">
+          <input id="ws_cv" type="file" aria-labelledby="   " style="display:none">
+          <span>Życiorys/CV</span>
+        </label>
+        <div>
+          <label for="actionItem.firstName.idTag">Imię*</label>
+          <div><div class="with-icons">
+            <input name="fn" type="text" aria-labelledby="actionItem.firstName.idTag-error">
+          </div></div>
+        </div>
+        <div>
+          <label for="missing_depth3">Nazwisko*</label>
+          <div><div><div class="with-icons">
+            <input name="ln" type="text">
+          </div></div></div>
+        </div>
+        <div>
+          <label for="missing_depth4">Telefon*</label>
+          <div><div><div><div class="too-deep">
+            <input name="too_deep" type="text">
+          </div></div></div></div>
+        </div>
+        <div>
+          <label for="missing_email">E-mail*</label>
+          <span id="email-error" role="alert"></span>
+          <div><input name="em" type="email" aria-labelledby="email-error"></div>
+        </div>
+        <div>
+          <label for="missing_multi">First name</label>
+          <div><input name="mc1" type="text"><input name="mc2" type="text"></div>
+        </div>
+        <div>
+          <label for="missing_vis">City</label>
+          <span id="vis-error" role="alert">Required</span>
+          <div><input name="vis_err" type="text" aria-labelledby="vis-error"></div>
+        </div>
+        <div>
+          <input name="no_lbl_err" type="text" placeholder="First name" aria-labelledby="fn-error">
+        </div>
+        <div>
+          <label for="missing_non_err">Phone</label>
+          <div><input name="non_err" type="text" aria-labelledby="missing-label-id"></div>
+        </div>
+        </form>""")
+    fields = extract(page).fields
+    by_key = {f.descriptor["elementId"] or f.descriptor["name"]: f for f in fields}
+
+    assert (
+        by_key["resumeFileUpload"].metadata.label,
+        by_key["resumeFileUpload"].descriptor["labelSource"],
+        by_key["resumeFileUpload"].descriptor["labelledFile"],
+        by_key["resumeFileUpload"].descriptor["visible"],
+    ) == ("Prześlij życiorys/CV", "semantic", True, False)
+    assert (
+        by_key["ws_cv"].metadata.label,
+        by_key["ws_cv"].descriptor["labelSource"],
+    ) == ("Życiorys/CV", "semantic")
+    assert (by_key["fn"].metadata.label, by_key["fn"].descriptor["labelSource"]) == (
+        "Imię*",
+        "structural",
+    )
+    assert (by_key["ln"].metadata.label, by_key["ln"].descriptor["labelSource"]) == (
+        "Nazwisko*",
+        "structural",
+    )
+    assert (by_key["em"].metadata.label, by_key["em"].descriptor["labelSource"]) == (
+        "E-mail*",
+        "structural",
+    )
+    assert (
+        by_key["too_deep"].metadata.label,
+        by_key["too_deep"].descriptor["labelSource"],
+    ) == ("", "none")
+    for key in ("mc1", "mc2"):
+        assert by_key[key].metadata.label == ""
+        assert by_key[key].descriptor["labelSource"] in {"none", "ambiguous"}
+    for key in ("vis_err", "no_lbl_err", "non_err"):
+        assert (
+            by_key[key].metadata.label,
+            by_key[key].descriptor["labelSource"],
+        ) == ("", "ambiguous")

@@ -83,6 +83,8 @@ def _private_identifiers(candidate: Candidate) -> set[str]:
         candidate.last_name,
         candidate.email,
         candidate.phone,
+        candidate.address,
+        candidate.postal_code,
         candidate.linkedin,
         candidate.github,
     ):

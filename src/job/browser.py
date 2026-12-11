@@ -32,12 +32,14 @@ def origin_or_none(url: str) -> str | None:
 
 
 @contextmanager
-def open_application(url: str, settings: Settings) -> Generator[Page]:
+def open_application(
+    url: str, settings: Settings, *, headless: bool = False
+) -> Generator[Page]:
     with ExitStack() as stack:
         try:
             playwright = stack.enter_context(sync_playwright())
             browser = playwright.chromium.launch(
-                headless=False,
+                headless=headless,
                 executable_path=settings.browser_executable,
                 timeout=BROWSER_TIMEOUT_MS,
             )
@@ -46,7 +48,11 @@ def open_application(url: str, settings: Settings) -> Generator[Page]:
                 "Browser launch failed. Check the Chromium installation and display."
             ) from None
         stack.callback(browser.close)
-        context = browser.new_context(accept_downloads=False, service_workers="block")
+        context = browser.new_context(
+            accept_downloads=False,
+            service_workers="block",
+            no_viewport=not headless,
+        )
         page = context.new_page()
         page.set_default_timeout(ACTION_TIMEOUT_MS)
         try:

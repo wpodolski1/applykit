@@ -15,8 +15,12 @@ def write_profile(tmp_path: Path, text: str) -> Path:
 
 def test_fictional_profile_resolves_all_supported_categories():
     profile = load_profile(Path("examples/profile.example.yaml"))
+    optional_example_keys = {ProfileKey.ADDRESS, ProfileKey.POSTAL_CODE}
     for key in ProfileKey:
-        assert resolve_value(profile.candidate, key) is not None, key
+        if key in optional_example_keys:
+            assert resolve_value(profile.candidate, key) is None, key
+        else:
+            assert resolve_value(profile.candidate, key) is not None, key
     assert resolve_value(profile.candidate, "experience") == (
         "Fictional Systems: Software Engineer: Maintained automated test suites.",
     )
@@ -24,6 +28,30 @@ def test_fictional_profile_resolves_all_supported_categories():
     assert resolve_value(profile.candidate, "faq.eligible_to_work") is True
     assert resolve_value(profile.candidate, "cv") is None
     assert profile.cv_for_upload() is None
+
+
+def test_optional_address_and_postal_code_profile_fields(tmp_path):
+    omitted = load_profile(write_profile(tmp_path, "first_name: Ada\n")).candidate
+    assert omitted.address is None
+    assert omitted.postal_code is None
+    assert resolve_value(omitted, ProfileKey.ADDRESS) is None
+    assert resolve_value(omitted, ProfileKey.POSTAL_CODE) is None
+
+    populated = load_profile(
+        write_profile(
+            tmp_path,
+            'address: "  ul. Przykładowa 10  "\npostal_code: " 30-001 "\n',
+        )
+    ).candidate
+    assert populated.address == "ul. Przykładowa 10"
+    assert populated.postal_code == "30-001"
+    assert resolve_value(populated, ProfileKey.ADDRESS) == "ul. Przykładowa 10"
+    assert resolve_value(populated, ProfileKey.POSTAL_CODE) == "30-001"
+
+    with pytest.raises(ConfigError):
+        load_profile(write_profile(tmp_path, 'address: "   "\n'))
+    with pytest.raises(ConfigError):
+        load_profile(write_profile(tmp_path, "postal_code: 30001\n"))
 
 
 def test_missing_values_stay_absent(tmp_path):

@@ -446,3 +446,213 @@ def test_hidden_labelled_file_inputs_report_manual_review_and_never_upload_even_
         assert page.locator("#fn").input_value() == "Ada"
         assert page.locator("#em").input_value() == approved_profile.candidate.email
         assert page.evaluate("window.submissions") == 0
+
+
+def test_formless_spa_cornerstone_wizard_fills_step_without_advancing(
+    page, fixture_url, approved_profile
+):
+    origin = http_origin(fixture_url)
+    # 1. Cornerstone-style <form>-less Step 1 wizard: dangling `for`, 3-level wrappers,
+    #    unmounted `*-error` aria-labelledby, aria-labelledby="" on hidden CV file input,
+    #    and a visible `Dalej` wizard button that must never be clicked.
+    page.set_content("""<div id="cs-root">
+        <header><input id="hdr_email" type="email" aria-label="Email"></header>
+        <div class="p-page-application">
+          <h1>Ekspert ds. Data Science</h1>
+          <div class="p-textbox form-row">
+            <div>
+              <label for="actionItem.firstName.idTag">Imię*</label>
+              <div><div class="with-icons">
+                <input data-test="fn" type="text" required aria-labelledby="actionItem.firstName.idTag-error">
+              </div></div>
+            </div>
+          </div>
+          <div class="p-textbox form-row">
+            <div>
+              <label for="actionItem.lastName.idTag">Nazwisko*</label>
+              <div><div class="with-icons">
+                <input data-test="ln" type="text" required aria-labelledby="actionItem.lastName.idTag-error">
+              </div></div>
+            </div>
+          </div>
+          <div class="p-textbox form-row">
+            <div>
+              <label for="actionItem.email.idTag">E-mail*</label>
+              <div><div class="with-icons">
+                <input data-test="em" type="email" autocomplete="email" required aria-labelledby="actionItem.email.idTag-error">
+              </div></div>
+            </div>
+          </div>
+          <div>
+            <label class="p-file-upload" for="resumeFileUpload">
+              <input name="resumeFileUpload" id="resumeFileUpload" type="file"
+                     aria-label="" aria-labelledby="" aria-hidden="true" style="display:none">
+              <span role="button">Prześlij życiorys/CV</span>
+            </label>
+          </div>
+          <div class="p-textbox form-row">
+            <div>
+              <label for="contactDetails_city">Miejscowość</label>
+              <div><div class="with-icons">
+                <input data-test="city" type="text" aria-label="Miasto">
+              </div></div>
+            </div>
+          </div>
+          <div class="p-textbox form-row">
+            <div>
+              <label for="contactDetails_phone">Telefon*</label>
+              <div><div class="with-icons">
+                <input data-test="ph" type="text" required>
+              </div></div>
+            </div>
+          </div>
+          <button id="next_btn" type="button" aria-label="Przejdź do kolejnego kroku"
+                  onclick="window.nextClicks++">Dalej</button>
+        </div>
+        </div>
+        <script>window.nextClicks = 0;</script>""")
+
+    dry_results = run_form(page, approved_profile, origin, dry=True)
+    assert {r.profile_key for r in dry_results if r.status == Status.PROPOSED} == {
+        "first_name",
+        "last_name",
+        "email",
+        "phone",
+        "city",
+    }
+    assert page.locator("[data-test=fn]").input_value() == ""
+    assert page.evaluate("window.nextClicks") == 0
+
+    def forbidden(*_args):
+        raise AssertionError("Direct fields must not invoke reasoning model")
+
+    results = run_form(page, approved_profile, origin, dry=False, reasoning=forbidden)
+    assert {r.profile_key for r in results if r.status == Status.VERIFIED} == {
+        "first_name",
+        "last_name",
+        "email",
+        "phone",
+        "city",
+    }
+    assert page.locator("[data-test=fn]").input_value() == "Ada"
+    assert page.locator("[data-test=ln]").input_value() == "Przykładowa"
+    assert page.locator("[data-test=em]").input_value() == "ada@example.invalid"
+    assert page.locator("[data-test=ph]").input_value() == "+48 000 000 000"
+    assert page.locator("[data-test=city]").input_value() == "Kraków"
+    assert page.locator("#hdr_email").input_value() == ""
+    assert page.locator("#resumeFileUpload").evaluate("el => el.files.length") == 0
+    assert any(
+        r.label == "CV"
+        and r.status == Status.REVIEW
+        and r.reason == "Control is not visible for interaction"
+        for r in results
+    )
+    assert page.evaluate("window.nextClicks") == 0
+
+    # 2. <form>-less Step 1 wizard with >=3 core identity fields and `Next` button (no CV on step 1)
+    page.set_content("""<main>
+        <label>First name<input id="w_fn" type="text"></label>
+        <label>Last name<input id="w_ln" type="text"></label>
+        <label>Email<input id="w_em" type="email"></label>
+        <button type="button" onclick="window.nextClicks++">Next</button>
+        </main>
+        <script>window.nextClicks = 0;</script>""")
+    results2 = run_form(page, approved_profile, origin, dry=False)
+    assert {r.profile_key for r in results2 if r.status == Status.VERIFIED} == {
+        "first_name",
+        "last_name",
+        "email",
+    }
+    assert page.locator("#w_fn").input_value() == "Ada"
+    assert page.locator("#w_ln").input_value() == "Przykładowa"
+    assert page.locator("#w_em").input_value() == "ada@example.invalid"
+    assert page.evaluate("window.nextClicks") == 0
+
+
+def test_formless_spa_decoys_search_newsletter_login_contact_fail_closed(
+    page, fixture_url, approved_profile
+):
+    origin = http_origin(fixture_url)
+    negative_spas = [
+        # Newsletter signup without <form>
+        """<main>
+            <label>Email<input id="t" type="email"></label>
+            <button type="button">Subscribe</button>
+        </main>""",
+        # Newsletter with subscriptionForm container id and Submit button
+        """<div id="subscriptionForm">
+            <label>First name<input id="t" type="text"></label>
+            <label>Last name<input type="text"></label>
+            <label>Email<input type="email"></label>
+            <label>CV<input type="file"></label>
+            <button type="button">Next</button>
+        </div>""",
+        # Login flow without <form> (visible password input)
+        """<main>
+            <label>First name<input id="t" type="text"></label>
+            <label>Last name<input type="text"></label>
+            <label>Email<input type="email"></label>
+            <label>Password<input type="password"></label>
+            <label>CV<input type="file"></label>
+            <button type="button">Continue</button>
+        </main>""",
+        # Search bar present in container (input[type=search])
+        """<main>
+            <label>Search<input type="search"></label>
+            <label>First name<input id="t" type="text"></label>
+            <label>Last name<input type="text"></label>
+            <label>Email<input type="email"></label>
+            <button type="button">Next</button>
+        </main>""",
+        # Search bar present in container (text input with search placeholder)
+        """<main>
+            <input type="text" placeholder="Search jobs">
+            <label>First name<input id="t" type="text"></label>
+            <label>Last name<input type="text"></label>
+            <label>Email<input type="email"></label>
+            <button type="button">Next</button>
+        </main>""",
+        # Generic Contact-Us without <form> (Send / Wyślij, no CV/recruitment consent)
+        """<main>
+            <label>First name<input id="t" type="text"></label>
+            <label>Last name<input type="text"></label>
+            <label>Email<input type="email"></label>
+            <label>Message<textarea></textarea></label>
+            <button type="button">Send</button>
+        </main>""",
+        # Missing step/submit button
+        """<main>
+            <label>First name<input id="t" type="text"></label>
+            <label>Last name<input type="text"></label>
+            <label>Email<input type="email"></label>
+            <label>CV<input type="file"></label>
+        </main>""",
+        # Competing main landmarks
+        """<div role="main">
+            <label>First name<input id="t" type="text"></label>
+            <label>Last name<input type="text"></label>
+            <label>Email<input type="email"></label>
+            <button type="button">Next</button>
+        </div>
+        <div role="main">
+            <label>Email<input type="email"></label>
+            <button type="button">Next</button>
+        </div>""",
+        # Ancillary nav/footer controls only
+        """<footer>
+            <label>First name<input id="t" type="text"></label>
+            <label>Last name<input type="text"></label>
+            <label>Email<input type="email"></label>
+            <label>CV<input type="file"></label>
+            <button type="button">Next</button>
+        </footer>""",
+    ]
+    for html in negative_spas:
+        page.set_content(html)
+        snap = extract(page)
+        assert not any(f.descriptor["inScope"] for f in snap.fields), html
+        results = run_form(page, approved_profile, origin, dry=True)
+        assert not any(r.status == Status.PROPOSED for r in results), html
+        results_live = run_form(page, approved_profile, origin, dry=False)
+        assert not any(r.status == Status.VERIFIED for r in results_live), html
+        assert page.locator("#t").input_value() == ""

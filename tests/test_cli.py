@@ -131,3 +131,24 @@ def test_cli_sanitizes_browser_errors(
     assert diagnostic in captured.err
     for private in ("example.invalid", "token=secret", "/home/private", "cv.pdf"):
         assert private not in captured.err + captured.out
+
+
+@pytest.mark.parametrize(
+    ("headless", "expected_no_viewport"),
+    [(False, True), (True, False)],
+)
+def test_open_application_sets_no_viewport_only_when_headed(
+    headless, expected_no_viewport, monkeypatch
+):
+    manager = MagicMock()
+    monkeypatch.setattr(browser, "sync_playwright", lambda: manager)
+    launch = manager.__enter__.return_value.chromium.launch
+    new_context = launch.return_value.new_context
+
+    with browser.open_application(
+        "https://example.invalid/apply", browser.Settings(), headless=headless
+    ):
+        pass
+
+    assert launch.call_args.kwargs["headless"] is headless
+    assert new_context.call_args.kwargs["no_viewport"] is expected_no_viewport
