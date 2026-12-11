@@ -267,6 +267,9 @@ el => {
         pairedHiddenSelect(el) ? 'unsupported' :
         el.tagName === 'TEXTAREA' ? 'textarea' : el.tagName === 'SELECT' ?
         (el.multiple ? 'multi-select' : 'select') : el.tagName === 'INPUT' ? el.type : 'unsupported';
+    const labelledFile = kind === 'file' && !!own.native &&
+        !el.closest('[inert]') &&
+        !!el.parentElement && shown(el.parentElement);
     let widget = null;
     let options = kind === 'radio' ? radios : el.options || [];
     if (kind === 'combobox') {
@@ -298,7 +301,7 @@ el => {
     return {
         connected: el.isConnected, primary: !radio || radios[0] === el,
         semantic, structural: local.captions, corroborated: local.corroborated,
-        styledRadio, invalid, overlong: !radio && own.overlong, context: cap(`${legend} ${description}`),
+        styledRadio, labelledFile, invalid, overlong: !radio && own.overlong, context: cap(`${legend} ${description}`),
         multiNative: !radio && own.multiNative,
         inScope: (FORM_IN_SCOPE)(el, form), nativeLabel: own.native,
         name: el.getAttribute('name'), elementId: el.id, effectiveOrigin: self.origin,
@@ -358,6 +361,7 @@ class Descriptor(TypedDict):
     labelSource: Literal["semantic", "structural", "hint", "ambiguous", "none"]
     corroborated: bool
     styledRadio: bool
+    labelledFile: bool
     inScope: bool
     context: str
     nativeLabel: str
@@ -556,13 +560,17 @@ def extract(page: Page) -> Snapshot:
                 if len(fields) == MAX_FIELDS:
                     return Snapshot(tuple(fields), limited=True)
                 data = describe(control)
-                # Styled checkboxes can have no hit box but a visible label.
-                # Report those, never write them, including through their label.
-                labelled_checkbox = data["kind"] == "checkbox" and data["nativeLabel"]
+                # Styled checkboxes and file inputs can have no hit box (or hidden/opacity:0)
+                # while exposing a visible bound label. Report those as visible=False
+                # manual-review entries; never write, click, or upload them.
+                labelled_checkbox = data["kind"] == "checkbox" and bool(
+                    data["nativeLabel"]
+                )
+                labelled_file = data["labelledFile"]
                 if (
                     not data["primary"]
                     or not data["connected"]
-                    or not (data["visible"] or labelled_checkbox)
+                    or not (data["visible"] or labelled_checkbox or labelled_file)
                 ):
                     continue
                 kind = (

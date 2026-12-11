@@ -67,10 +67,6 @@ def _route_fields(state: Plan, runtime: Runtime[Inputs]) -> Plan:
             eligibility(field)
             required_origins(field)
             proposal = deterministic(meta, candidate)
-            if reliable_label(field) and not unqualified(field):
-                raise Rejected(
-                    "Ambiguous question with additional qualifiers", Status.REVIEW
-                )
             if proposal and proposal.profile_key == "compensation":
                 raise Rejected(
                     "Question does not specify compensation terms", Status.REVIEW
@@ -79,7 +75,8 @@ def _route_fields(state: Plan, runtime: Runtime[Inputs]) -> Plan:
                 if proposal and proposal.profile_key.startswith("faq."):
                     entry = candidate.faq[proposal.profile_key[4:]]
                     if (
-                        entry.question.strip().casefold()
+                        not unqualified(field)
+                        or entry.question.strip().casefold()
                         != meta.label.strip().casefold()
                     ):
                         raise Rejected(
@@ -90,6 +87,10 @@ def _route_fields(state: Plan, runtime: Runtime[Inputs]) -> Plan:
             elif not reliable_label(field):
                 raise Rejected(
                     "Indirect label needs an exact text-field match", Status.REVIEW
+                )
+            elif not unqualified(field):
+                raise Rejected(
+                    "Ambiguous question with additional qualifiers", Status.REVIEW
                 )
             elif (
                 any(

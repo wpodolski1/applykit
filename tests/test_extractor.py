@@ -428,3 +428,56 @@ def test_overlong_checkbox_consent_labels_preserved_while_non_consent_stay_ambig
     assert by_id["long_prompt_cb"].metadata.label == ""
     assert by_id["consent_text"].descriptor["labelSource"] == "ambiguous"
     assert by_id["consent_text"].metadata.label == ""
+
+
+def test_labelled_hidden_file_inputs_extracted_as_non_visible_while_unlabelled_or_hidden_containers_excluded(
+    page,
+):
+    page.set_content("""<form>
+        <div>
+          <input id="f_hidden" type="file" hidden>
+          <label for="f_hidden">Upload File</label>
+        </div>
+        <div>
+          <label for="f_boot">CV *</label>
+          <div>
+            <input id="f_boot" type="file" style="opacity:0">
+            <label for="f_boot">Click to attach</label>
+          </div>
+        </div>
+        <label>Upload CV<input id="f_wrap" type="file" style="display:none"></label>
+        <input id="f_bare" type="file" style="display:none">
+        <div>
+          <span>Upload CV</span>
+          <input id="f_span" type="file" style="opacity:0">
+        </div>
+        <div style="display:none">
+          <label for="f_hid_lbl">CV</label>
+          <input id="f_hid_lbl" type="file">
+        </div>
+        <div hidden><input id="f_hid_parent" type="file"></div>
+        <label for="f_hid_parent">CV</label>
+        <div inert><input id="f_inert" type="file"></div>
+        <label for="f_inert">CV</label>
+        <div aria-hidden="true"><input id="f_aria_parent" type="file"></div>
+        <label for="f_aria_parent">CV</label>
+        </form>""")
+    by_id = {f.descriptor["elementId"]: f for f in extract(page).fields}
+    assert set(by_id) == {"f_hidden", "f_boot", "f_wrap"}
+    for eid in ("f_hidden", "f_boot", "f_wrap"):
+        field = by_id[eid]
+        assert field.metadata.kind == Kind.FILE
+        assert field.descriptor["visible"] is False
+        assert field.descriptor["labelledFile"] is True
+    assert (
+        by_id["f_hidden"].metadata.label,
+        by_id["f_hidden"].descriptor["labelSource"],
+    ) == ("Upload File", "semantic")
+    assert (
+        by_id["f_boot"].metadata.label,
+        by_id["f_boot"].descriptor["labelSource"],
+    ) == ("", "ambiguous")
+    assert (
+        by_id["f_wrap"].metadata.label,
+        by_id["f_wrap"].descriptor["labelSource"],
+    ) == ("Upload CV", "semantic")

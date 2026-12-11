@@ -161,13 +161,14 @@ def derive(
             raise _missing(key)
         value = location
     elif op == "residence":
-        _key(proposal, "country")
+        _key(proposal, "country", "city")
         match = re.fullmatch(
             r"(?:this is a ([\w ]+)-based position\. )?(?:are you (?:currently )?(?:based|located|living)|do you (?:currently )?(?:live|reside)) (in|outside) ([\w ]+)",
             q,
         )
         if not match:
             raise _ambiguous()
+        _key(proposal, "country")
         prefix, relation, subject = match.groups()
         asked = _COUNTRIES.get(subject)
         if not asked or (prefix and _COUNTRIES.get(prefix) != asked):

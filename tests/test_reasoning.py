@@ -596,3 +596,111 @@ def test_corroborated_structural_rows_and_styled_radios_in_reasoning(
     assert not page.locator("#priv_1").is_checked()
     assert not page.locator("#cb_hidden").is_checked()
     assert page.locator("#resume").evaluate("el => el.files.length") == 0
+    assert any(
+        r.label.startswith("File field ")
+        and r.status == Status.REVIEW
+        and r.profile_key is None
+        and r.reason == "Control is not visible for interaction"
+        for r in results
+    )
+    assert "Upload File" not in routed
+
+
+@pytest.mark.parametrize("dry", [True, False])
+def test_reasoning_preserves_direct_fields_with_fieldset_legend_and_example_placeholder(
+    page, fixture_url, approved_profile, dry
+):
+    page.set_content("""<form id="application" action="/submitted" method="post">
+        <fieldset>
+          <legend>Dane osobowe:</legend>
+          <label for="fn">Imię</label><input id="fn" type="text">
+          <label for="ln">Nazwisko</label><input id="ln" type="text">
+          <label for="em">E-mail</label>
+          <input id="em" type="email" placeholder="example@domain.com">
+          <label for="ph">Telefon komórkowy</label><input id="ph" type="tel">
+          <label for="ctx_res">Are you currently based in Poland?</label>
+          <input id="ctx_res" type="text">
+        </fieldset>
+        <label for="comp">Expected compensation</label>
+        <input id="comp" type="text">
+        <label for="faq_q">Do you require visa/residence sponsorship to be employed in Poland?</label>
+        <input id="faq_q" type="text" aria-describedby="q_desc">
+        <span id="q_desc">Only if Blue Card</span>
+        <label>First name<input id="conflict" aria-label="Last name"></label>
+        <label><input id="consent" type="checkbox">Privacy policy</label>
+        <button type="submit">Submit application</button>
+        </form>""")
+
+    def forbidden(*_args):
+        pytest.fail(
+            "model invoked for direct, qualified, conflicting, or consent fields"
+        )
+
+    results = run_form(
+        page, approved_profile, http_origin(fixture_url), dry=dry, reasoning=forbidden
+    )
+    expected = Status.PROPOSED if dry else Status.VERIFIED
+    assert {r.profile_key for r in results if r.status == expected} == {
+        "first_name",
+        "last_name",
+        "email",
+        "phone",
+    }
+    non_direct = [r for r in results if r.status != expected]
+    assert len(non_direct) == 5
+    assert all(r.status == Status.REVIEW for r in non_direct)
+    assert any(
+        r.reason == "Ambiguous approved FAQ wording or qualifiers" for r in non_direct
+    )
+    assert any(
+        r.reason == "Question does not specify compensation terms" for r in non_direct
+    )
+    assert any(
+        r.reason == "Ambiguous question with additional qualifiers" for r in non_direct
+    )
+    assert page.locator("#fn").input_value() == ("" if dry else "Ada")
+    assert page.locator("#ln").input_value() == ("" if dry else "Przykładowa")
+    assert page.locator("#em").input_value() == (
+        "" if dry else approved_profile.candidate.email
+    )
+    assert page.locator("#ph").input_value() == (
+        "" if dry else approved_profile.candidate.phone
+    )
+    for blocked in ("#ctx_res", "#comp", "#faq_q", "#conflict"):
+        assert page.locator(blocked).input_value() == ""
+    assert not page.locator("#consent").is_checked()
+
+
+@pytest.mark.parametrize(
+    ("question", "op", "key", "expected_status"),
+    [
+        (
+            "What\u2019s your current location (country, city)?",
+            "residence",
+            "city",
+            Status.REVIEW,
+        ),
+        (
+            "What\u2019s your current location (country, city)?",
+            "residence",
+            "country",
+            Status.REVIEW,
+        ),
+        (
+            "What\u2019s your current location (country, city)?",
+            "residence",
+            "skills",
+            Status.FAILED,
+        ),
+        ("Are you currently based in Poland?", "residence", "city", Status.FAILED),
+        ("W jakim mieście mieszkasz?", "residence", "country", Status.FAILED),
+    ],
+)
+def test_residence_evidence_key_distinguishes_ambiguous_question_from_invalid_evidence(
+    base, question, op, key, expected_status
+):
+    with pytest.raises(Rejected) as failure:
+        proof(base, question, op, key)
+    assert failure.value.status == expected_status
+    if expected_status == Status.REVIEW:
+        assert "Ambiguous or unsupported question" in str(failure.value)

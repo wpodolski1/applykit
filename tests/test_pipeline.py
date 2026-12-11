@@ -402,3 +402,47 @@ def test_non_recruitment_and_competing_generic_forms_fail_closed(
     assert page.locator("#app_fn").input_value() == "Ada"
     assert page.locator("#app_email").input_value() == "ada@example.invalid"
     assert page.locator("#sub_email").input_value() == ""
+
+
+def test_hidden_labelled_file_inputs_report_manual_review_and_never_upload_even_when_cv_approved(
+    page, fixture_url, approved_profile
+):
+    origin = http_origin(fixture_url)
+    page.set_content("""<form method="post" action="/apply">
+        <label>First name<input id="fn" type="text"></label>
+        <label>Email<input id="em" type="email"></label>
+        <div>
+          <input id="cv_hidden" type="file" hidden>
+          <label for="cv_hidden">CV</label>
+        </div>
+        <div>
+          <input id="cv_opacity" type="file" style="opacity:0">
+          <label for="cv_opacity">Resume</label>
+        </div>
+        <button type="submit">Submit application</button>
+        </form>
+        <script>
+          window.submissions = 0;
+          document.addEventListener('submit', e => { e.preventDefault(); window.submissions++; });
+        </script>""")
+
+    def forbidden(*_args):
+        raise AssertionError("Hidden file inputs or direct fields must not call model")
+
+    for kwargs in ({}, {"reasoning": forbidden}):
+        page.locator("#fn").fill("")
+        page.locator("#em").fill("")
+        results = run_form(page, approved_profile, origin, dry=False, **kwargs)
+        cv_results = [r for r in results if r.label == "CV"]
+        assert len(cv_results) == 2
+        assert all(
+            r.status == Status.REVIEW
+            and r.profile_key is None
+            and r.reason == "Control is not visible for interaction"
+            for r in cv_results
+        )
+        assert page.locator("#cv_hidden").evaluate("el => el.files.length") == 0
+        assert page.locator("#cv_opacity").evaluate("el => el.files.length") == 0
+        assert page.locator("#fn").input_value() == "Ada"
+        assert page.locator("#em").input_value() == approved_profile.candidate.email
+        assert page.evaluate("window.submissions") == 0
