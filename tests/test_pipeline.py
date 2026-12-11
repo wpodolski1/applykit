@@ -1,6 +1,7 @@
 from pathlib import Path
 
 from job.config import http_origin, load_profile
+from job.extractor import extract
 from job.ollama_mapping import MappingUnavailable
 from job.pipeline import print_report, run_form
 from job.schemas import MappingProposal, Status
@@ -195,3 +196,209 @@ def test_two_candidate_forms_are_not_disambiguated_by_field_names(
         == ""
     )
     assert page.evaluate("window.cvChanges") == page.evaluate("window.submissions") == 0
+
+
+def test_corroborated_generic_submit_polish_aspnet_and_english_forms(
+    page, fixture_url, approved_profile
+):
+    origin = http_origin(fixture_url)
+    long_rodo = (
+        "PRZYSZŁE REKRUTACJE: Zgadzam się na przetwarzanie moich danych osobowych "
+        "w celu prowadzenia obecnego i przyszłych procesów rekrutacyjnych przez "
+        "administratora danych osobowych zgodnie z obowiązującymi przepisami RODO."
+    )
+    # 1. ASP.NET-style form with hidden decoys, <label for="">, visible input[type=button value="Wyślij"], Plik CV *, >160-char RODO checkbox
+    page.set_content(f"""<form method="post" action="/apply">
+        <input type="text" id="fakeusernameremembered" style="display:none">
+        <input type="password" id="fakepasswordremembered" style="display:none">
+        <div><label for="">Imię:*</label><input id="fn" type="text"></div>
+        <div><label for="">Nazwisko:*</label><input id="ln" type="text"></div>
+        <div><label for="">Adres e-mail:*</label><input id="em" type="email"></div>
+        <div><label for="">Telefon komórkowy:*</label><input id="ph" type="tel"></div>
+        <div><label for="cv_in">Plik CV *</label><input id="cv_in" type="file"></div>
+        <label><input id="rodo_cb" type="checkbox">{long_rodo}</label>
+        <input type="submit" value="HiddenSubmit" style="display:none">
+        <input type="button" value="Wyślij">
+        </form>
+        <script>
+          window.submissions = 0;
+          document.addEventListener('submit', e => {{ e.preventDefault(); window.submissions++; }});
+        </script>""")
+    results = run_form(page, approved_profile, origin, dry=False)
+    assert page.locator("#fn").input_value() == "Ada"
+    assert page.locator("#ln").input_value() == "Przykładowa"
+    assert page.locator("#em").input_value() == "ada@example.invalid"
+    assert page.locator("#ph").input_value() == "+48 000 000 000"
+    assert page.locator("#cv_in").evaluate("el => el.files.length") == 1
+    assert not page.locator("#rodo_cb").is_checked()
+    assert page.locator("#fakeusernameremembered").input_value() == ""
+    assert page.locator("#fakepasswordremembered").input_value() == ""
+    assert any(
+        r.reason == "Consent and declarations are always manual"
+        and r.status == Status.REVIEW
+        for r in results
+    )
+    assert page.evaluate("window.submissions") == 0
+
+    # 2. Polish generic <button type="submit">Wyślij</button> with styled hidden CV file input and unapproved CV
+    unapproved = load_profile(Path("examples/profile.example.yaml"))
+    page.set_content("""<form method="post" action="/apply">
+        <label>Imię<input id="fn2" type="text"></label>
+        <label>Adres e-mail<input id="em2" type="email"></label>
+        <label>Telefon komórkowy<input id="ph2" type="tel"></label>
+        <div class="dropzone"><label for="styled_cv">Załącz plik CV</label><input id="styled_cv" type="file" style="display:none"></div>
+        <label><input id="consent2" type="checkbox">Wyrażam zgodę na przetwarzanie danych osobowych w procesie rekrutacji.</label>
+        <button type="submit">Wyślij</button>
+        </form>
+        <script>
+          window.submissions = 0;
+          document.addEventListener('submit', e => { e.preventDefault(); window.submissions++; });
+        </script>""")
+    run_form(page, unapproved, origin, dry=False)
+    assert page.locator("#fn2").input_value() == "Ada"
+    assert page.locator("#em2").input_value() == "ada@example.invalid"
+    assert page.locator("#ph2").input_value() == "+48 000 000 000"
+    assert page.locator("#styled_cv").evaluate("el => el.files.length") == 0
+    assert not page.locator("#consent2").is_checked()
+    assert page.evaluate("window.submissions") == 0
+
+    # 3. English form with First name + Email + Resume <input type="file"> + Submit
+    page.set_content("""<form method="post" action="/apply">
+        <label>First name<input id="en_fn" type="text"></label>
+        <label>Email<input id="en_em" type="email"></label>
+        <label>Resume<input id="en_cv" type="file"></label>
+        <button type="submit">Submit</button>
+        </form>""")
+    run_form(page, approved_profile, origin, dry=False)
+    assert page.locator("#en_fn").input_value() == "Ada"
+    assert page.locator("#en_em").input_value() == "ada@example.invalid"
+    assert page.locator("#en_cv").evaluate("el => el.files.length") == 1
+
+
+def test_non_recruitment_and_competing_generic_forms_fail_closed(
+    page, fixture_url, approved_profile
+):
+    origin = http_origin(fixture_url)
+    negative_forms = [
+        # Newsletter with subscriptionForm id and Subscribe button
+        """<form id="subscriptionForm" action="/sub">
+            <label>First name<input id="t" type="text"></label>
+            <label>Email<input type="email"></label>
+            <label>CV<input type="file"></label>
+            <button type="submit">Subscribe</button>
+        </form>""",
+        # Newsletter with subscriptionForm id and Submit button
+        """<form id="subscriptionForm" action="/sub">
+            <label>First name<input id="t" type="text"></label>
+            <label>Email<input type="email"></label>
+            <label>CV<input type="file"></label>
+            <button type="submit">Submit</button>
+        </form>""",
+        # Single-email job-alert signup with recruitment consent text
+        """<form action="/alerts">
+            <label>Email<input id="t" type="email"></label>
+            <p>Sign up for recruitment alerts. By subscribing you agree to our privacy policy for candidate updates.</p>
+            <button type="submit">Send</button>
+        </form>""",
+        # Contact-us form with full contact fields and generic privacy policy (no recruitment wording)
+        """<form action="/contact">
+            <label>First name<input id="t" type="text"></label>
+            <label>Last name<input type="text"></label>
+            <label>Email<input type="email"></label>
+            <label>Phone<input type="tel"></label>
+            <label>Message<textarea></textarea></label>
+            <label><input type="checkbox">I accept the Privacy Policy and marketing terms.</label>
+            <button type="submit">Send</button>
+        </form>""",
+        # Contact-us Polish form with Wyślij and generic privacy policy
+        """<form action="/kontakt">
+            <label>Imię<input id="t" type="text"></label>
+            <label>Nazwisko<input type="text"></label>
+            <label>Adres e-mail<input type="email"></label>
+            <label><input type="checkbox">Wyrażam zgodę na przetwarzanie danych w celach marketingowych.</label>
+            <button type="submit">Wyślij</button>
+        </form>""",
+        # Login form with visible password
+        """<form action="/login">
+            <label>First name<input id="t" type="text"></label>
+            <label>Email<input type="email"></label>
+            <label>Password<input type="password"></label>
+            <label>CV<input type="file"></label>
+            <button type="submit">Submit</button>
+        </form>""",
+        # Search form with visible input[type=search]
+        """<form action="/search">
+            <label>First name<input id="t" type="text"></label>
+            <label>Email<input type="email"></label>
+            <label>Query<input type="search"></label>
+            <label>CV<input type="file"></label>
+            <button type="submit">Submit</button>
+        </form>""",
+        # Spoofed hidden recruitment text & hidden CV input inside display:none
+        """<form action="/contact">
+            <label>First name<input id="t" type="text"></label>
+            <label>Email<input type="email"></label>
+            <div style="display:none">
+              <label for="hid_cv">CV</label><input id="hid_cv" type="file">
+              <p>Wyrażam zgodę na przetwarzanie danych osobowych w procesie rekrutacji.</p>
+            </div>
+            <button type="submit">Send</button>
+        </form>""",
+        # Bare display:none CV file input directly inside visible form (no visible label or dropzone text)
+        """<form action="/contact">
+            <label>First name<input id="t" type="text"></label>
+            <label>Email<input type="email"></label>
+            <input type="file" name="cv" id="cv" style="display:none">
+            <button type="submit">Send</button>
+        </form>""",
+        # Hidden CV file input inside empty visible div or non-CV wrapper text (opacity:0 / display:none)
+        """<form action="/contact">
+            <label>First name<input id="t" type="text"></label>
+            <label>Email<input type="email"></label>
+            <div style="min-height:10px"><input type="file" name="cv" style="display:none"></div>
+            <div><span>Attach screenshot</span><input type="file" name="cv" style="opacity:0"></div>
+            <button type="submit">Send</button>
+        </form>""",
+        # Single visible contact input mentioning two buckets (e.g., name="email_name") cannot satisfy >=2 distinct controls
+        """<form action="/alerts">
+            <label>First name / Email<input id="t" name="email_name" type="text"></label>
+            <label>CV<input type="file"></label>
+            <button type="submit">Submit</button>
+        </form>""",
+        # Two competing corroborated recruitment forms
+        """<form action="/apply1">
+            <label>First name<input id="t" type="text"></label>
+            <label>Email<input type="email"></label>
+            <label>CV<input type="file"></label>
+            <button type="submit">Submit</button>
+        </form>
+        <form action="/apply2">
+            <label>Imię<input id="t2" type="text"></label>
+            <label>Adres e-mail<input type="email"></label>
+            <label>Plik CV<input type="file"></label>
+            <button type="submit">Wyślij</button>
+        </form>""",
+    ]
+    for html in negative_forms:
+        page.set_content(html)
+        snap = extract(page)
+        assert not any(f.descriptor["inScope"] for f in snap.fields), html
+        results = run_form(page, approved_profile, origin, dry=False)
+        assert not any(r.status == Status.VERIFIED for r in results)
+        assert page.locator("#t").input_value() == ""
+
+    # Genuine corroborated recruitment form alongside a subscriptionForm decoy fills ONLY the recruitment form
+    page.set_content("""<form id="subscriptionForm" action="/sub">
+        <label>Email<input id="sub_email" type="email"></label>
+        <button type="submit">Subscribe</button>
+        </form>
+        <form id="applyForm" action="/apply">
+        <label>First name<input id="app_fn" type="text"></label>
+        <label>Email<input id="app_email" type="email"></label>
+        <label>CV<input id="app_cv" type="file"></label>
+        <button type="submit">Submit</button>
+        </form>""")
+    run_form(page, approved_profile, origin, dry=False)
+    assert page.locator("#app_fn").input_value() == "Ada"
+    assert page.locator("#app_email").input_value() == "ada@example.invalid"
+    assert page.locator("#sub_email").input_value() == ""

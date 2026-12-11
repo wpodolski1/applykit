@@ -1,3 +1,4 @@
+import re
 from collections.abc import Generator
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
@@ -93,13 +94,26 @@ def keep_open_for_review(page: Page) -> None:
         page.wait_for_event("close", timeout=0)
 
 
+_CHALLENGE_FRAME_URL = re.compile(
+    r"(?:hcaptcha(?:-enclave\.html)?|recaptcha|challenges\.cloudflare\.com|turnstile|arkoselabs|funcaptcha)",
+    re.IGNORECASE,
+)
+_NODE_VISIBLE = """el => el.checkVisibility({
+    visibilityProperty: true, opacityProperty: true
+}) && Array.from(el.getClientRects()).some(r => r.width > 0 && r.height > 0)
+   && !el.closest('[hidden],[inert],[aria-hidden=true i]')"""
+_ANY_VISIBLE = """els => els.some(el =>
+    el.checkVisibility({visibilityProperty: true, opacityProperty: true}) &&
+    Array.from(el.getClientRects()).some(r => r.width > 0 && r.height > 0) &&
+    !el.closest('[hidden],[inert],[aria-hidden=true i]')
+)"""
+
+
 def frame_visible(frame: Frame) -> bool:
     while (parent := frame.parent_frame) is not None:
         owner = frame.frame_element()
         try:
-            if not owner.evaluate("""el => el.checkVisibility({
-                visibilityProperty: true, opacityProperty: true
-            }) && !el.closest('[hidden],[inert],[aria-hidden=true]')"""):
+            if not owner.evaluate(_NODE_VISIBLE):
                 return False
         finally:
             owner.dispose()
@@ -109,11 +123,33 @@ def frame_visible(frame: Frame) -> bool:
 
 def has_application_barrier(page: Page) -> bool:
     challenge = (
-        "input[type=password]:visible, iframe[title*=CAPTCHA i]:visible, "
-        'iframe[src*="recaptcha"]:visible, iframe[src*="hcaptcha"]:visible, '
-        ".cf-turnstile:visible, #challenge-form:visible"
+        "input[type=password i], "
+        "iframe[title*=captcha i], "
+        'iframe[src*="recaptcha" i], '
+        'iframe[src*="hcaptcha" i], '
+        'iframe[name*="hcaptcha" i], '
+        'iframe[id*="hcaptcha" i], '
+        "iframe[data-hcaptcha-widget-id], "
+        'iframe[src*="challenges.cloudflare.com" i], '
+        ".cf-turnstile, #challenge-form"
     )
-    return any(
-        frame_visible(frame) and frame.locator(challenge).count()
-        for frame in page.frames
-    )
+    for frame in page.frames:
+        if frame.is_detached():
+            continue
+        try:
+            if not frame_visible(frame):
+                continue
+            if frame.parent_frame is not None and _CHALLENGE_FRAME_URL.search(
+                frame.url
+            ):
+                return True
+            if frame.locator(challenge).evaluate_all(_ANY_VISIBLE):
+                return True
+        except Error:
+            if frame.is_detached():
+                continue
+            if frame.parent_frame is not None and _CHALLENGE_FRAME_URL.search(
+                frame.url
+            ):
+                return True
+    return False

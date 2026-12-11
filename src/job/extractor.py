@@ -8,7 +8,7 @@ from playwright.sync_api import ElementHandle, Error, Frame, Page
 
 from .browser import frame_visible, origin_or_none
 from .form_scope import FORM_IN_SCOPE
-from .mapper import KEY_BY_LABEL, normalized
+from .mapper import CONSENT, KEY_BY_LABEL, normalized
 from .schemas import FieldMetadata, Kind, Option
 
 # Shared with execution for live revalidation. References, URLs and native option
@@ -55,10 +55,12 @@ el => {
         const aria = node.getAttribute('aria-label')?.trim() || '';
         const groups = [parts, [aria].filter(Boolean), native].filter(g => g.length);
         const invalid = ids.length > 8 || new Set(ids).size !== ids.length ||
-            groups.some(g => g.some(t => !t || t.length > 160)) ||
+            groups.some(g => g.some(t => !t)) ||
             (node.id && document.querySelectorAll(`#${CSS.escape(node.id)}`).length !== 1);
-        return {groups, native: cap(native.join(' ')), multiNative: native.length > 1, invalid: !!invalid};
+        const overlong = groups.some(g => g.some(t => t.length > 160));
+        return {groups, native: cap(native.join(' ')), multiNative: native.length > 1, invalid: !!invalid, overlong: !!overlong};
     };
+    const hasFor = item => (item.getAttribute('for') || '').trim() !== '';
     // Only the caption of a local row, never text of a form or arbitrary ancestor.
     // Allow one intervening input wrapper, as in <div><h6>...</h6><div><input>.
     const nearby = node => {
@@ -78,7 +80,7 @@ el => {
             if (!item.matches('label,span,b,strong,p,div,h1,h2,h3,h4,h5,h6') ||
                 item.querySelector(`${controls},a,section,article,form`) ||
                 (item.matches('label') && item.control && item.control !== node) ||
-                (item.matches('label[for]') && item.control !== node)) return '';
+                (item.matches('label') && hasFor(item) && item.control !== node)) return '';
             return text(item);
         };
         const isActiveControl = c => shown(c) ||
@@ -160,7 +162,7 @@ el => {
             if (item.nodeType === Node.TEXT_NODE) return item.textContent.trim();
             if (!item.matches('p,span,b,strong,div,h1,h2,h3,h4,h5,h6,label') ||
                 item.querySelector(`${controls},a,section,article,form`) ||
-                (item.matches('label') && (item.control || item.hasAttribute('for')))) return '';
+                (item.matches('label') && (item.control || hasFor(item)))) return '';
             return text(item);
         };
         const extractBefore = (container, firstIdx, lastIdx, pieces) => {
@@ -231,7 +233,38 @@ el => {
         own.invalid || (local.shared && !semantic.length)) ||
         ['placeholder', 'title', 'id', 'name'].some(a => (el.getAttribute(a) || '').length > 240);
     const role = el.getAttribute('role');
+    const fieldControls = 'input:not([type=hidden i],[type=button i],[type=submit i],[type=reset i],[type=image i]),' +
+        'select,textarea,[contenteditable]:not([contenteditable=false]),' +
+        '[role=combobox],[role=listbox],[role=checkbox],[role=switch],[role=radio],[role=spinbutton],[role=textbox]';
+    const pairedHiddenSelect = node => {
+        if (role || node.tagName !== 'INPUT' || !['text', 'search'].includes(node.type) || !shown(node)) {
+            return false;
+        }
+        const ownLabel = Array.from(node.labels || [], text).join(' ').trim().toLowerCase();
+        const nodeName = (node.getAttribute('name') || '').trim();
+        let box = node.parentElement;
+        for (let depth = 0; depth < 4 && box && box !== form; depth++, box = box.parentElement) {
+            if (!box.matches('div,span,li,dd,td,p,label')) break;
+            const hiddenSelects = Array.from(box.querySelectorAll('select'))
+                .filter(s => s.form === form && !shown(s));
+            if (!hiddenSelects.length) continue;
+            if (hiddenSelects.length > 1) return false;
+            const sel = hiddenSelects[0];
+            const otherVisible = Array.from(box.querySelectorAll(fieldControls))
+                .some(c => c !== node && shown(c));
+            if (otherVisible) return false;
+            const selLabel = Array.from(sel.labels || [], text).join(' ').trim().toLowerCase();
+            if (ownLabel && selLabel && ownLabel !== selLabel) return false;
+            const idPaired = !!(sel.id && node.id &&
+                (node.id.startsWith(`${sel.id}-`) || node.id.startsWith(`${sel.id}_`)));
+            const selName = (sel.getAttribute('name') || '').trim();
+            const namePaired = !nodeName || (!!selName && nodeName === selName);
+            return idPaired || namePaired;
+        }
+        return false;
+    };
     const kind = role === 'combobox' ? 'combobox' : role ? 'unsupported' :
+        pairedHiddenSelect(el) ? 'unsupported' :
         el.tagName === 'TEXTAREA' ? 'textarea' : el.tagName === 'SELECT' ?
         (el.multiple ? 'multi-select' : 'select') : el.tagName === 'INPUT' ? el.type : 'unsupported';
     let widget = null;
@@ -265,7 +298,7 @@ el => {
     return {
         connected: el.isConnected, primary: !radio || radios[0] === el,
         semantic, structural: local.captions, corroborated: local.corroborated,
-        styledRadio, invalid, context: cap(`${legend} ${description}`),
+        styledRadio, invalid, overlong: !radio && own.overlong, context: cap(`${legend} ${description}`),
         multiNative: !radio && own.multiNative,
         inScope: (FORM_IN_SCOPE)(el, form), nativeLabel: own.native,
         name: el.getAttribute('name'), elementId: el.id, effectiveOrigin: self.origin,
@@ -282,7 +315,7 @@ el => {
                 disabled: disabled(node) || !!node.closest('optgroup[disabled]') ||
                     (node.matches('option') && (!!node.closest(hidden) || getComputedStyle(node).display === 'none')) ||
                     (widget?.open && !shown(node)) ||
-                    (radio && (!radioVisible || info.invalid || new Set(labels).size !== 1)) ||
+                    (radio && (!radioVisible || info.invalid || info.overlong || new Set(labels).size !== 1)) ||
                     (!!widget && (!node.id || document.querySelectorAll(`#${CSS.escape(node.id)}`).length !== 1 ||
                         !node.matches('div,li,span,button[type=button]') ||
                         !!node.closest('a[href],label,[contenteditable=true],button:not([type=button])') ||
@@ -391,6 +424,10 @@ def _label(
     identifiers: tuple[str, str],
     multi_native: bool,
     invalid: bool,
+    *,
+    kind: str = "",
+    overlong: bool = False,
+    consent_context: str = "",
 ) -> tuple[str, Literal["semantic", "structural", "hint", "ambiguous", "none"]]:
     def meaning(text: str) -> str:
         words = normalized(text)
@@ -425,9 +462,16 @@ def _label(
             else v.strip().casefold() != chosen.strip().casefold()
             for v, hint in human
         )
+    is_checkbox_consent = kind == "checkbox" and bool(
+        CONSENT.search(normalized(" ".join((*evidence, consent_context))))
+    )
+    too_long = not is_checkbox_consent and (
+        overlong or any(len(s) > 160 for s in evidence)
+    )
     if (
         invalid
-        or any(len(s) > 160 or not normalized(s) for s in evidence)
+        or too_long
+        or any(not normalized(s) for s in evidence)
         or len({meaning(s) for s in evidence}) > 1
     ):
         return "", "ambiguous"
@@ -441,6 +485,17 @@ def _label(
 def describe(control: ElementHandle) -> Descriptor:
     data = control.evaluate(DESCRIBE)
     corroborated = bool(data.pop("corroborated"))
+    overlong = bool(data.pop("overlong"))
+    consent_context = " ".join(
+        (
+            data["nativeLabel"],
+            data["context"],
+            re.sub(r"(?<=[a-z])(?=[A-Z])", " ", data["name"] or ""),
+            re.sub(r"(?<=[a-z])(?=[A-Z])", " ", data["elementId"]),
+            data["title"],
+            data["placeholder"],
+        )
+    )
     data["label"], data["labelSource"] = _label(
         data.pop("semantic"),
         data.pop("structural"),
@@ -448,6 +503,9 @@ def describe(control: ElementHandle) -> Descriptor:
         (data["name"] or "", data["elementId"]),
         data.pop("multiNative"),
         data.pop("invalid"),
+        kind=data["kind"],
+        overlong=overlong,
+        consent_context=consent_context,
     )
     data["corroborated"] = data["labelSource"] == "structural" and corroborated
     return cast(Descriptor, data)

@@ -1,6 +1,13 @@
+import re
 import unicodedata
 
 from .schemas import Candidate, FieldMetadata, Kind, MappingProposal, ProfileKey
+
+CONSENT = re.compile(
+    r"\b(?:consent\w*|privacy|gdpr|marketing|newsletter|declaration|declare|acknowledge|"
+    r"terms|policy|agreement|agree|accept|waiver|certify|attest|swear|authorize|rodo|"
+    r"zgod\w*|zgadz\w*|oświadcz\w*|akcept\w*|regulamin\w*|prywatno\w*|przetwarzan\w*|potwierdz\w*)\b"
+)
 
 
 def normalized(text: str) -> str:
@@ -18,6 +25,8 @@ ALIASES = {
         "telephone",
         "telefon",
         "numer telefonu",
+        "telefon komórkowy",
+        "numer telefonu komórkowego",
     ),
     ProfileKey.CITY: ("city", "miasto", "miejscowość"),
     ProfileKey.COUNTRY: ("country", "kraj"),

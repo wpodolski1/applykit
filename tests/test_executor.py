@@ -1,8 +1,12 @@
+import threading
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
 import pytest
 
+from job.browser import has_application_barrier
 from job.config import http_origin, load_profile
 from job.executor import execute
 from job.extractor import extract
@@ -10,6 +14,20 @@ from job.mapper import deterministic
 from job.pipeline import run_form
 from job.schemas import Status
 from job.validator import validate
+
+
+@contextmanager
+def _serve(handler):
+    with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+        thread = threading.Thread(
+            target=server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True
+        )
+        thread.start()
+        try:
+            yield f"http://127.0.0.1:{server.server_port}"
+        finally:
+            server.shutdown()
+            thread.join()
 
 
 def test_end_to_end_native_fill_and_approved_cv(page, fixture_url, approved_profile):
@@ -257,3 +275,97 @@ def test_form_scope_and_frame_visibility_rechecked_before_writing(
         assert status == Status.REVIEW
     assert page.locator("#first").input_value() == ""
     assert page.frame_locator("iframe").locator("#first").input_value() == ""
+
+
+def test_corroborated_generic_submit_mutation_invalidates_scope_before_write(
+    page, fixture_url, approved_profile
+):
+    page.set_content("""<form method="post" action="/apply">
+        <label>First name<input id="fn" type="text"></label>
+        <label>Email<input id="em" type="email"></label>
+        <label>CV<input id="cv" type="file"></label>
+        <input id="btn" type="button" value="Wyślij">
+        </form>""")
+    field = next(f for f in extract(page).fields if f.descriptor["elementId"] == "fn")
+    assert field.descriptor["inScope"] is True
+    action = validate(
+        field,
+        deterministic(field.metadata, approved_profile.candidate),
+        approved_profile,
+    )
+    # Mutating submit button to Subscribe invalidates live scope
+    page.locator("#btn").evaluate("el => el.value = 'Subscribe'")
+    status, _ = execute(page, action, approved_profile, {http_origin(fixture_url)})
+    assert status == Status.REVIEW
+    assert page.locator("#fn").input_value() == ""
+    # Restoring value then disabling button also invalidates live scope
+    page.locator("#btn").evaluate("el => { el.value = 'Wyślij'; el.disabled = true; }")
+    status, _ = execute(page, action, approved_profile, {http_origin(fixture_url)})
+    assert status == Status.REVIEW
+    assert page.locator("#fn").input_value() == ""
+
+
+def test_hcaptcha_enclave_cross_origin_nested_and_hidden_barrier_detection(
+    page, fixture_url, approved_profile
+):
+    class ChallengeHandler(BaseHTTPRequestHandler):
+        def log_message(self, format, *args):
+            pass
+
+        def do_GET(self):
+            if self.path == "/outer-wrapper.html":
+                body = b'<!doctype html><html><body><iframe src="/hcaptcha-enclave.html" width="200" height="80"></iframe></body></html>'
+            elif self.path == "/hcaptcha-enclave.html":
+                body = b"<!doctype html><html><body><div>Challenge enclave</div></body></html>"
+            else:
+                self.send_error(404)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    with _serve(ChallengeHandler) as server_url:
+        cross_origin = server_url.replace("127.0.0.1", "localhost")
+
+        # 1. Hidden hcaptcha-enclave iframes must NOT false-positive
+        page.set_content(f"""<form method="post" action="/apply">
+            <label>First name<input id="first" type="text"></label>
+            <iframe src="{cross_origin}/hcaptcha-enclave.html" style="display:none"></iframe>
+            <iframe src="{cross_origin}/hcaptcha-enclave.html" style="visibility:hidden"></iframe>
+            <iframe src="{cross_origin}/hcaptcha-enclave.html" style="opacity:0"></iframe>
+            <iframe src="{cross_origin}/hcaptcha-enclave.html" style="width:0;height:0;border:0"></iframe>
+            <div aria-hidden="TRUE"><iframe src="{cross_origin}/hcaptcha-enclave.html" width="100" height="100"></iframe></div>
+            <button type="submit">Submit application</button>
+            </form>""")
+        page.wait_for_timeout(300)
+        assert has_application_barrier(page) is False
+
+        # 2. Visible cross-origin hcaptcha-enclave iframe without title attribute
+        page.set_content(f"""<form method="post" action="/apply">
+            <label>First name<input id="first" type="text"></label>
+            <iframe src="{cross_origin}/hcaptcha-enclave.html" width="200" height="80"></iframe>
+            <button type="submit">Submit application</button>
+            </form>""")
+        page.wait_for_timeout(300)
+        assert has_application_barrier(page) is True
+        results = run_form(page, approved_profile, http_origin(fixture_url), dry=False)
+        assert len(results) == 1
+        assert results[0].field_id == "barrier"
+        assert results[0].status == Status.REVIEW
+        assert page.locator("#first").input_value() == ""
+
+        # 3. Visible cross-origin outer wrapper without 'hcaptcha' in src/title hosting nested hcaptcha-enclave.html
+        page.set_content(f"""<form method="post" action="/apply">
+            <label>First name<input id="first" type="text"></label>
+            <iframe src="{cross_origin}/outer-wrapper.html" width="240" height="120"></iframe>
+            <button type="submit">Submit application</button>
+            </form>""")
+        page.wait_for_timeout(400)
+        assert has_application_barrier(page) is True
+        results = run_form(page, approved_profile, http_origin(fixture_url), dry=False)
+        assert len(results) == 1
+        assert results[0].field_id == "barrier"
+        assert results[0].status == Status.REVIEW
+        assert page.locator("#first").input_value() == ""

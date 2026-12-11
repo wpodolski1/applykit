@@ -59,7 +59,7 @@ class Draft:
 
 def _text(text: str) -> str:
     # Preserve punctuation and negation (notably C++, C#, slash, and monetary units).
-    return " ".join(text.casefold().split())
+    return " ".join(text.replace("\u2019", "'").casefold().split())
 
 
 def unqualified(field: Field) -> bool:
@@ -238,12 +238,40 @@ def derive(
             forms = {
                 "when can you start",
                 "when are you available to start",
+                "when would you be able to start",
+                "when are you available",
+                "what is your earliest possible start date",
+                "what's your earliest possible start date",
+                "what is your earliest start date",
+                "what's your earliest start date",
+                "what is your possible start date",
+                "what is your available start date",
+                "earliest possible start date",
+                "earliest start date",
                 "od kiedy możesz rozpocząć pracę",
+                "od kiedy możesz rozpocząć współpracę",
+                "kiedy możesz rozpocząć pracę",
+                "kiedy możesz rozpocząć współpracę",
+                "kiedy możesz zacząć",
+                "kiedy możesz zacząć pracę",
+                "od kiedy jesteś dostępny",
+                "od kiedy jesteś dostępna",
+                "od kiedy jesteś dostępny/a",
+                "jaka jest najwcześniejsza możliwa data rozpoczęcia pracy",
+                "najwcześniejsza możliwa data rozpoczęcia pracy",
             }
             fact = candidate.availability
         else:
             _key(proposal, "notice_period")
-            forms = {"what is your notice period", "jaki jest twój okres wypowiedzenia"}
+            forms = {
+                "what is your notice period",
+                "what's your notice period",
+                "what is your current notice period",
+                "how long is your notice period",
+                "jaki jest twój okres wypowiedzenia",
+                "jaki masz okres wypowiedzenia",
+                "ile wynosi twój okres wypowiedzenia",
+            }
             fact = candidate.notice_period
         if q not in forms:
             raise _ambiguous()

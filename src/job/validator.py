@@ -7,7 +7,7 @@ from pathlib import Path
 from .browser import origin_or_none
 from .config import ConfigError, LoadedProfile
 from .extractor import Field
-from .mapper import deterministic, normalized
+from .mapper import CONSENT, deterministic, normalized
 from .schemas import (
     Candidate,
     Kind,
@@ -47,11 +47,6 @@ class Rejected(ValueError):
         self.status = status
 
 
-CONSENT = re.compile(
-    r"\b(?:consent|privacy|gdpr|marketing|newsletter|declaration|declare|acknowledge|"
-    r"terms|policy|agreement|agree|accept|waiver|certify|attest|swear|authorize|rodo|zgod\w*|oświadcz\w*|"
-    r"akcept\w*|regulamin\w*|prywatno\w*|przetwarzan\w*|potwierdz\w*)\b"
-)
 CV_LABELS = {
     "cv",
     "resume",
@@ -60,6 +55,8 @@ CV_LABELS = {
     "upload cv",
     "attach cv",
     "załącz cv",
+    "plik cv",
+    "załącz plik cv",
     "życiorys",
 }
 CHOICE_ALIASES = {
@@ -119,10 +116,6 @@ def eligibility(field: Field) -> None:
         )
     if not data["inScope"]:
         raise Rejected("Not in an identifiable application form", Status.REVIEW)
-    if data["labelSource"] == "ambiguous":
-        raise Rejected("Conflicting or ambiguous field labels", Status.REVIEW)
-    if not meta.label or data["disabled"]:
-        raise Rejected("Control is unlabelled, disabled or read-only", Status.REVIEW)
     text = " ".join(
         (
             data["label"],
@@ -137,6 +130,10 @@ def eligibility(field: Field) -> None:
     )
     if CONSENT.search(normalized(text)):
         raise Rejected("Consent and declarations are always manual", Status.REVIEW)
+    if data["labelSource"] == "ambiguous":
+        raise Rejected("Conflicting or ambiguous field labels", Status.REVIEW)
+    if not meta.label or data["disabled"]:
+        raise Rejected("Control is unlabelled, disabled or read-only", Status.REVIEW)
     if not data["visible"]:
         raise Rejected("Control is not visible for interaction", Status.REVIEW)
 
